@@ -198,6 +198,12 @@ export const scanSchema = new mongoose.Schema(
       enum: ['queued', 'running', 'completed', 'failed'],
       default: 'queued',
     },
+    aiReviewStatus: {
+      type: String,
+      required: true,
+      enum: ['not_started', 'not_configured', 'completed', 'failed'],
+      default: 'not_started',
+    },
     findings: {
       type: [scanFindingSchema],
       default: [],
