@@ -41,6 +41,41 @@ function isRepositorySummary(repository) {
   );
 }
 
+function isScanFinding(finding) {
+  return (
+    finding &&
+    typeof finding === 'object' &&
+    !Array.isArray(finding) &&
+    typeof finding.tool === 'string' &&
+    typeof finding.ruleId === 'string' &&
+    typeof finding.title === 'string' &&
+    typeof finding.message === 'string' &&
+    ['critical', 'high', 'medium', 'low', 'info'].includes(finding.severity) &&
+    (typeof finding.filePath === 'string' || finding.filePath === null) &&
+    (finding.startLine === null ||
+      (Number.isSafeInteger(finding.startLine) && finding.startLine >= 1)) &&
+    (finding.endLine === null ||
+      (Number.isSafeInteger(finding.endLine) && finding.endLine >= 1))
+  );
+}
+
+function isScanResponse(scan) {
+  return (
+    scan &&
+    typeof scan === 'object' &&
+    !Array.isArray(scan) &&
+    typeof scan.id === 'string' &&
+    /^[a-f0-9]{24}$/i.test(scan.id) &&
+    typeof scan.repositoryFullName === 'string' &&
+    typeof scan.defaultBranch === 'string' &&
+    typeof scan.commitSha === 'string' &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(scan.commitSha) &&
+    ['queued', 'running', 'completed', 'failed'].includes(scan.status) &&
+    Array.isArray(scan.findings) &&
+    scan.findings.every(isScanFinding)
+  );
+}
+
 function formatUpdatedAt(value) {
   const timestamp = Date.parse(value);
 
@@ -63,6 +98,9 @@ export default function App() {
   const [repositoryError, setRepositoryError] = useState('');
   const [hasMoreRepositories, setHasMoreRepositories] = useState(false);
   const [repositoryAttempt, setRepositoryAttempt] = useState(0);
+  const [scanTarget, setScanTarget] = useState(null);
+  const [scanError, setScanError] = useState('');
+  const [scanResult, setScanResult] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -192,6 +230,66 @@ export default function App() {
     }
   }
 
+  async function handleScan(repository) {
+    if (scanTarget !== null) {
+      return;
+    }
+
+    setScanTarget(repository.id);
+    setScanError('');
+    setScanResult(null);
+
+    try {
+      const response = await fetch(
+        `/api/repositories/${encodeURIComponent(repository.name)}/scans`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repositoryId: repository.id }),
+        },
+      );
+
+      if (response.status === 401) {
+        setUser(null);
+        setSessionState('signed-out');
+        setRepositories([]);
+        setRepositoryState('idle');
+        return;
+      }
+
+      let payload;
+
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error('The scan response was invalid.');
+      }
+
+      if (!response.ok) {
+        const message =
+          typeof payload?.error === 'string' && payload.error.length <= 300
+            ? payload.error
+            : 'Could not complete the repository scan.';
+        throw new Error(message);
+      }
+
+      if (!isScanResponse(payload?.scan)) {
+        throw new Error('The scan response was invalid.');
+      }
+
+      setScanResult(payload.scan);
+    } catch (error) {
+      setScanError(
+        error instanceof Error
+          ? error.message
+          : 'Could not complete the repository scan.',
+      );
+    } finally {
+      setScanTarget(null);
+    }
+  }
+
   return (
     <main className="app-shell">
       <header className="app-header">
@@ -230,7 +328,7 @@ export default function App() {
             <section
               className="repository-section"
               aria-labelledby="repositories-title"
-              aria-busy={repositoryState === 'loading'}
+              aria-busy={repositoryState === 'loading' || scanTarget !== null}
             >
               <h2 id="repositories-title">Public repositories</h2>
               {repositoryState === 'loading' ? (
@@ -275,6 +373,16 @@ export default function App() {
                             {updatedAt ? ` · Updated ${updatedAt}` : ''}
                             {repository.archived ? ' · Archived' : ''}
                           </p>
+                          <button
+                            className="auth-button"
+                            type="button"
+                            onClick={() => handleScan(repository)}
+                            disabled={scanTarget !== null}
+                          >
+                            {scanTarget === repository.id
+                              ? 'Scanning…'
+                              : 'Run security scan'}
+                          </button>
                         </li>
                       );
                     })}
@@ -287,12 +395,64 @@ export default function App() {
                   ) : null}
                 </>
               )}
+              {scanError ? (
+                <p className="app-feedback" role="alert">
+                  {scanError}
+                </p>
+              ) : null}
+              {scanTarget !== null ? (
+                <p role="status">Scanning the selected repository…</p>
+              ) : null}
+              {scanResult ? (
+                <section
+                  className="scan-results"
+                  aria-labelledby="scan-results-title"
+                  aria-live="polite"
+                >
+                  <h3 id="scan-results-title">
+                    Scan results for {scanResult.repositoryFullName}
+                  </h3>
+                  <p>
+                    Commit {scanResult.commitSha.slice(0, 12)} ·{' '}
+                    {scanResult.findings.length} finding
+                    {scanResult.findings.length === 1 ? '' : 's'}
+                  </p>
+                  {scanResult.findings.length === 0 ? (
+                    <p>No findings were reported by the configured Semgrep rules.</p>
+                  ) : (
+                    <ul className="scan-finding-list">
+                      {scanResult.findings.map((finding, index) => (
+                        <li
+                          className="scan-finding"
+                          key={`${finding.ruleId}-${finding.filePath}-${finding.startLine}-${index}`}
+                        >
+                          <p>
+                            <strong>{finding.title}</strong>{' '}
+                            <span>{finding.severity.toUpperCase()}</span>
+                          </p>
+                          <p>{finding.message}</p>
+                          {finding.filePath ? (
+                            <p>
+                              <code>
+                                {finding.filePath}
+                                {finding.startLine
+                                  ? `:${finding.startLine}`
+                                  : ''}
+                              </code>
+                            </p>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              ) : null}
             </section>
             <button
               className="auth-button"
               type="button"
               onClick={handleSignOut}
-              disabled={isSigningOut}
+              disabled={isSigningOut || scanTarget !== null}
             >
               {isSigningOut ? 'Signing out…' : 'Sign out'}
             </button>
