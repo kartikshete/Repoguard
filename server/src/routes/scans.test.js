@@ -41,6 +41,8 @@ function createScan(id, overrides = {}) {
     defaultBranch: 'main',
     commitSha: 'a'.repeat(40),
     status: 'completed',
+    aiReviewStatus: 'not_started',
+    aiReviews: [],
     findings: [],
     createdAt: new Date('2026-11-28T10:00:00.000Z'),
     completedAt: new Date('2026-11-28T10:00:05.000Z'),
@@ -97,7 +99,7 @@ describe('scan history and detail routes', () => {
 
     expect(findMock).toHaveBeenCalledWith({ userId: 'user-123' });
     expect(query.select).toHaveBeenCalledWith(
-      '_id repositoryFullName defaultBranch commitSha status createdAt completedAt',
+      '_id repositoryFullName defaultBranch commitSha status aiReviewStatus createdAt completedAt',
     );
     expect(query.sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
     expect(query.limit).toHaveBeenCalledWith(2);
@@ -110,6 +112,7 @@ describe('scan history and detail routes', () => {
           defaultBranch: 'main',
           commitSha: 'a'.repeat(40),
           status: 'completed',
+          aiReviewStatus: 'not_started',
           createdAt: '2026-11-28T10:00:00.000Z',
           completedAt: '2026-11-28T10:00:05.000Z',
         },
@@ -158,6 +161,16 @@ describe('scan history and detail routes', () => {
     const scanId = 'd'.repeat(24);
     const query = createQuery(
       createScan(scanId, {
+        aiReviewStatus: 'completed',
+        aiReviews: [
+          {
+            findingIndex: 0,
+            explanation: 'Dynamic execution can process attacker-controlled input.',
+            remediation: 'Use explicit parsing instead of dynamic evaluation.',
+            confidence: 'medium',
+            _id: 'internal-review-id',
+          },
+        ],
         findings: [
           {
             tool: 'semgrep',
@@ -182,9 +195,21 @@ describe('scan history and detail routes', () => {
       _id: scanId,
       userId: 'user-123',
     });
+    expect(query.select).toHaveBeenCalledWith(
+      '_id repositoryFullName defaultBranch commitSha status aiReviewStatus aiReviews findings createdAt completedAt',
+    );
     expect(response.body.scan).toMatchObject({
       id: scanId,
       repositoryFullName: 'repo-user/project',
+      aiReviewStatus: 'completed',
+      aiReviews: [
+        {
+          findingIndex: 0,
+          explanation: 'Dynamic execution can process attacker-controlled input.',
+          remediation: 'Use explicit parsing instead of dynamic evaluation.',
+          confidence: 'medium',
+        },
+      ],
       findings: [
         {
           tool: 'semgrep',
@@ -196,6 +221,7 @@ describe('scan history and detail routes', () => {
         },
       ],
     });
+    expect(response.body.scan.aiReviews[0]).not.toHaveProperty('_id');
     expect(response.body.scan).not.toHaveProperty('userId');
     expect(response.headers['cache-control']).toBe('private, no-store');
   });
