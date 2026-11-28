@@ -44,6 +44,7 @@ describe('Scan model', () => {
 
     await expect(scan.validate()).resolves.toBeUndefined();
     expect(scan.status).toBe('queued');
+    expect(scan.aiReviewStatus).toBe('not_started');
     expect(scan.findings).toHaveLength(0);
     expect(scan.aiReviews).toHaveLength(0);
     expect(scan.completedAt).toBeNull();
@@ -66,6 +67,21 @@ describe('Scan model', () => {
     await expect(scan.validate()).resolves.toBeUndefined();
     expect(scan.aiReviews[0].findingIndex).toBe(0);
     expect(scan.aiReviews[0].toObject()).not.toHaveProperty('_id');
+  });
+
+  it.each(['not_started', 'not_configured', 'completed', 'failed'])(
+    'accepts the AI review status %s',
+    async (aiReviewStatus) => {
+      const scan = createValidScan({ aiReviewStatus });
+
+      await expect(scan.validate()).resolves.toBeUndefined();
+    },
+  );
+
+  it('rejects an unsupported AI review status', async () => {
+    const scan = createValidScan({ aiReviewStatus: 'successful' });
+
+    await expect(scan.validate()).rejects.toThrow();
   });
 
   it.each([
