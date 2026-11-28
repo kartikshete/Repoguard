@@ -1,0 +1,61 @@
+rules:
+  - id: repoguard.javascript.dynamic-code-execution
+    message: Avoid evaluating strings as code; use a constrained parser or explicit dispatch.
+    severity: ERROR
+    languages:
+      - javascript
+    metadata:
+      category: security
+      cwe: CWE-95
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+
+  - id: repoguard.javascript.dangerously-set-inner-html
+    message: Review this HTML sink and sanitize untrusted content before rendering it.
+    severity: WARNING
+    languages:
+      - javascript
+    metadata:
+      category: security
+      cwe: CWE-79
+      technology:
+        - react
+    pattern: '<$ELEMENT ... dangerouslySetInnerHTML={{__html: $HTML}} ... />'
+
+  - id: repoguard.javascript.document-write
+    message: document.write can create a cross-site scripting sink when content is untrusted.
+    severity: WARNING
+    languages:
+      - javascript
+    metadata:
+      category: security
+      cwe: CWE-79
+    pattern-either:
+      - pattern: document.write(...)
+      - pattern: document.writeln(...)
+
+  - id: repoguard.javascript.child-process-exec
+    message: Review whether untrusted input can reach this shell command.
+    severity: WARNING
+    languages:
+      - javascript
+    metadata:
+      category: security
+      cwe: CWE-78
+    pattern-either:
+      - pattern: child_process.exec(...)
+      - pattern: child_process.execSync(...)
+      - pattern: require('child_process').exec(...)
+      - pattern: require('child_process').execSync(...)
+
+  - id: repoguard.generic.hardcoded-credential
+    message: Potential hardcoded credential; verify it and move secrets to secure configuration.
+    severity: WARNING
+    languages:
+      - generic
+    metadata:
+      category: security
+      cwe: CWE-798
+    pattern-regex: |
+      (?i)(?:api[_-]?key|secret|password|token)\s*[:=]\s*["']?[A-Za-z0-9_./+=-]{12,}["']?

@@ -14,6 +14,15 @@ describe('API foundation', () => {
     expect(response.body).toEqual({ status: 'ok' });
   });
 
+  it('mounts scan history routes behind authentication', async () => {
+    const response = await request(app)
+      .get('/api/scans')
+      .expect('Content-Type', /json/)
+      .expect(401);
+
+    expect(response.body).toEqual({ error: 'Authentication required.' });
+  });
+
   it('sets security headers', async () => {
     const response = await request(app).get('/api/health').expect(200);
 
