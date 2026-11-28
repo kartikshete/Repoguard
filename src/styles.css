@@ -293,6 +293,109 @@ body {
   overflow-wrap: anywhere;
 }
 
+.scan-history {
+  margin-top: 2rem;
+  padding-top: 2rem;
+  border-top: 1px solid rgb(158 184 219 / 16%);
+}
+
+.scan-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.welcome-panel .scan-history-header > h2 {
+  max-width: none;
+  font-size: clamp(1.35rem, 2.6vw, 1.8rem);
+  letter-spacing: -0.03em;
+}
+
+.scan-history-header .auth-button {
+  flex: 0 0 auto;
+  margin-top: 0;
+}
+
+.scan-history-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scan-history-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid rgb(158 184 219 / 18%);
+  border-radius: 0.8rem;
+  background: rgb(8 16 29 / 58%);
+}
+
+.scan-history-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.scan-history-summary h3 {
+  margin: 0;
+  color: #e8f0fc;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.welcome-panel .scan-history-summary p {
+  margin-top: 0.45rem;
+  font-size: 0.85rem;
+}
+
+.scan-history-summary code {
+  color: #9eb4ce;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.scan-history-item > .auth-button {
+  flex: 0 0 auto;
+  margin-top: 0;
+}
+
+.scan-status {
+  display: inline-flex;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid rgb(158 184 219 / 28%);
+  border-radius: 999px;
+  color: #cbd5e1;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.scan-status--queued,
+.scan-status--running {
+  border-color: rgb(125 211 252 / 32%);
+  background: rgb(14 116 144 / 16%);
+  color: #bae6fd;
+}
+
+.scan-status--completed {
+  border-color: rgb(74 222 128 / 32%);
+  background: rgb(21 128 61 / 16%);
+  color: #bbf7d0;
+}
+
+.scan-status--failed {
+  border-color: rgb(248 113 113 / 35%);
+  background: rgb(127 29 29 / 20%);
+  color: #fecaca;
+}
+
 .welcome-panel .app-feedback {
   max-width: none;
   padding: 0.8rem 1rem;
@@ -323,6 +426,11 @@ body {
 
   .repository-card {
     padding: 1rem;
+  }
+
+  .scan-history-item {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .auth-button {
