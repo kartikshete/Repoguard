@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import ScanHistory from './components/ScanHistory.jsx';
 
+const AI_REVIEW_STATUSES = new Set([
+  'not_started',
+  'not_configured',
+  'completed',
+  'failed',
+]);
+
 function isSafeGitHubUrl(value) {
   if (typeof value !== 'string') {
     return false;
@@ -60,6 +67,24 @@ function isScanFinding(finding) {
   );
 }
 
+function isScanAiReview(review, findingCount) {
+  return (
+    review &&
+    typeof review === 'object' &&
+    !Array.isArray(review) &&
+    Number.isSafeInteger(review.findingIndex) &&
+    review.findingIndex >= 0 &&
+    review.findingIndex < findingCount &&
+    typeof review.explanation === 'string' &&
+    review.explanation.length > 0 &&
+    review.explanation.length <= 2000 &&
+    typeof review.remediation === 'string' &&
+    review.remediation.length > 0 &&
+    review.remediation.length <= 2000 &&
+    ['low', 'medium', 'high'].includes(review.confidence)
+  );
+}
+
 function isScanResponse(scan) {
   return (
     scan &&
@@ -72,8 +97,13 @@ function isScanResponse(scan) {
     typeof scan.commitSha === 'string' &&
     /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(scan.commitSha) &&
     ['queued', 'running', 'completed', 'failed'].includes(scan.status) &&
+    AI_REVIEW_STATUSES.has(scan.aiReviewStatus) &&
     Array.isArray(scan.findings) &&
-    scan.findings.every(isScanFinding)
+    scan.findings.every(isScanFinding) &&
+    Array.isArray(scan.aiReviews) &&
+    scan.aiReviews.every((review) =>
+      isScanAiReview(review, scan.findings.length),
+    )
   );
 }
 
@@ -89,6 +119,7 @@ function isScanSummary(scan) {
     typeof scan.commitSha === 'string' &&
     /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(scan.commitSha) &&
     ['queued', 'running', 'completed', 'failed'].includes(scan.status) &&
+    AI_REVIEW_STATUSES.has(scan.aiReviewStatus) &&
     typeof scan.createdAt === 'string' &&
     Number.isFinite(Date.parse(scan.createdAt)) &&
     (scan.completedAt === null ||
@@ -336,6 +367,7 @@ export default function App() {
           defaultBranch: payload.scan.defaultBranch,
           commitSha: payload.scan.commitSha,
           status: payload.scan.status,
+          aiReviewStatus: payload.scan.aiReviewStatus,
           createdAt: payload.scan.createdAt,
           completedAt: payload.scan.completedAt,
         };
@@ -642,6 +674,45 @@ export default function App() {
                       ))}
                     </ul>
                   )}
+                  {scanResult.aiReviewStatus === 'not_configured' ? (
+                    <p>Gemini review is not configured. Static findings are shown.</p>
+                  ) : null}
+                  {scanResult.aiReviewStatus === 'failed' ? (
+                    <p>
+                      Gemini review could not be completed. Static findings are
+                      still available.
+                    </p>
+                  ) : null}
+                  {scanResult.aiReviewStatus === 'completed' &&
+                  scanResult.aiReviews.length > 0 ? (
+                    <section aria-labelledby="gemini-reviews-title">
+                      <h4 id="gemini-reviews-title">Gemini review guidance</h4>
+                      <ul className="scan-finding-list">
+                        {scanResult.aiReviews.map((review) => {
+                          const finding = scanResult.findings[review.findingIndex];
+
+                          return (
+                            <li
+                              className="scan-finding"
+                              key={`ai-review-${review.findingIndex}`}
+                            >
+                              <p>
+                                <strong>{finding.title}</strong>{' '}
+                                <span>
+                                  {review.confidence.toUpperCase()} CONFIDENCE
+                                </span>
+                              </p>
+                              <p>{review.explanation}</p>
+                              <p>
+                                <strong>Suggested remediation</strong>
+                              </p>
+                              <p>{review.remediation}</p>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ) : null}
                 </section>
               ) : null}
               <ScanHistory
