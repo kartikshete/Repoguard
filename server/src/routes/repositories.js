@@ -162,6 +162,13 @@ function toScanResponse(scan) {
     defaultBranch: scan.defaultBranch,
     commitSha: scan.commitSha,
     status: scan.status,
+    aiReviewStatus: scan.aiReviewStatus ?? 'not_started',
+    aiReviews: (scan.aiReviews ?? []).map((review) => ({
+      findingIndex: review.findingIndex,
+      explanation: review.explanation,
+      remediation: review.remediation,
+      confidence: review.confidence,
+    })),
     findings: scan.findings.map((finding) => ({
       tool: finding.tool,
       ruleId: finding.ruleId,
