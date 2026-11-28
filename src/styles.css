@@ -226,6 +226,73 @@ body {
   opacity: 0.65;
 }
 
+.scan-results {
+  margin-top: 2rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid rgb(94 234 212 / 24%);
+  border-radius: 1rem;
+  background: rgb(8 16 29 / 68%);
+}
+
+.scan-results h3 {
+  margin: 0;
+  color: #e8f0fc;
+  font-size: clamp(1.15rem, 3vw, 1.45rem);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.welcome-panel .scan-results > p {
+  margin-top: 0.65rem;
+}
+
+.scan-finding-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scan-finding {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid rgb(158 184 219 / 18%);
+  border-radius: 0.8rem;
+  background: rgb(20 31 50 / 72%);
+  overflow-wrap: anywhere;
+}
+
+.welcome-panel .scan-finding p {
+  margin-top: 0.55rem;
+}
+
+.scan-finding > p:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0;
+}
+
+.scan-finding > p:first-child span {
+  flex: 0 0 auto;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid rgb(125 211 199 / 32%);
+  border-radius: 999px;
+  background: rgb(13 148 136 / 16%);
+  color: #99f6e4;
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+}
+
+.scan-finding code {
+  color: #9eb4ce;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
 .welcome-panel .app-feedback {
   max-width: none;
   padding: 0.8rem 1rem;
