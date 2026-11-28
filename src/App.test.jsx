@@ -61,6 +61,49 @@ function createScanResponse(overrides = {}) {
   };
 }
 
+const testScanSummary = {
+  id: 'c'.repeat(24),
+  repositoryFullName: testRepository.fullName,
+  defaultBranch: 'main',
+  commitSha: 'd'.repeat(40),
+  status: 'completed',
+  createdAt: '2026-11-28T10:00:00.000Z',
+  completedAt: '2026-11-28T10:00:05.000Z',
+};
+
+function createScanHistoryResponse(scans = [testScanSummary], nextCursor = null) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ scans, nextCursor }),
+  };
+}
+
+function createStoredScanResponse(overrides = {}) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      scan: {
+        ...testScanSummary,
+        findings: [
+          {
+            tool: 'semgrep',
+            ruleId: 'repoguard.javascript.dynamic-code-execution',
+            severity: 'high',
+            title: 'Dynamic Code Execution',
+            message: 'Avoid evaluating strings as code.',
+            filePath: 'src/index.js',
+            startLine: 3,
+            endLine: 3,
+          },
+        ],
+        ...overrides,
+      },
+    }),
+  };
+}
+
 beforeEach(() => {
   globalThis.fetch = jest.fn();
 });
@@ -313,5 +356,81 @@ describe('App workspace', () => {
       }),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Run security scan' })).toBeNull();
+  });
+
+  test('loads saved scan history and opens a completed scan result', async () => {
+    globalThis.fetch
+      .mockResolvedValueOnce(createSessionResponse())
+      .mockResolvedValueOnce(createRepositoryResponse([testRepository]))
+      .mockResolvedValueOnce(createScanHistoryResponse())
+      .mockResolvedValueOnce(createStoredScanResponse());
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Load scan history' }),
+    );
+
+    const viewResultsButton = await screen.findByRole('button', {
+      name: 'View results for kartik/repoguard',
+    });
+    expect(screen.getByText('Completed')).toBeTruthy();
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      3,
+      '/api/scans?limit=20',
+      { credentials: 'include' },
+    );
+
+    await user.click(viewResultsButton);
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Scan results for kartik/repoguard',
+      }),
+    ).toBeTruthy();
+    expect(screen.getByText('Avoid evaluating strings as code.')).toBeTruthy();
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      4,
+      `/api/scans/${testScanSummary.id}`,
+      { credentials: 'include' },
+    );
+  });
+
+  test('loads another scan history page using the returned cursor', async () => {
+    const cursor = 'e'.repeat(24);
+    const secondScan = {
+      ...testScanSummary,
+      id: 'f'.repeat(24),
+      repositoryFullName: 'kartik/another-repository',
+    };
+    globalThis.fetch
+      .mockResolvedValueOnce(createSessionResponse())
+      .mockResolvedValueOnce(createRepositoryResponse([testRepository]))
+      .mockResolvedValueOnce(createScanHistoryResponse([testScanSummary], cursor))
+      .mockResolvedValueOnce(createScanHistoryResponse([secondScan]));
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Load scan history' }),
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Load more scans' }),
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Load more scans' }));
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'kartik/another-repository',
+      }),
+    ).toBeTruthy();
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      4,
+      `/api/scans?limit=20&cursor=${cursor}`,
+      { credentials: 'include' },
+    );
   });
 });
