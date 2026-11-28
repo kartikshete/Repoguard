@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import ScanHistory from './components/ScanHistory.jsx';
 
 function isSafeGitHubUrl(value) {
   if (typeof value !== 'string') {
@@ -76,6 +77,39 @@ function isScanResponse(scan) {
   );
 }
 
+function isScanSummary(scan) {
+  return (
+    scan &&
+    typeof scan === 'object' &&
+    !Array.isArray(scan) &&
+    typeof scan.id === 'string' &&
+    /^[a-f0-9]{24}$/i.test(scan.id) &&
+    typeof scan.repositoryFullName === 'string' &&
+    typeof scan.defaultBranch === 'string' &&
+    typeof scan.commitSha === 'string' &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(scan.commitSha) &&
+    ['queued', 'running', 'completed', 'failed'].includes(scan.status) &&
+    typeof scan.createdAt === 'string' &&
+    Number.isFinite(Date.parse(scan.createdAt)) &&
+    (scan.completedAt === null ||
+      (typeof scan.completedAt === 'string' &&
+        Number.isFinite(Date.parse(scan.completedAt))))
+  );
+}
+
+function isScanHistoryResponse(payload) {
+  return (
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    Array.isArray(payload.scans) &&
+    payload.scans.every(isScanSummary) &&
+    (payload.nextCursor === null ||
+      (typeof payload.nextCursor === 'string' &&
+        /^[a-f0-9]{24}$/i.test(payload.nextCursor)))
+  );
+}
+
 function formatUpdatedAt(value) {
   const timestamp = Date.parse(value);
 
@@ -101,6 +135,26 @@ export default function App() {
   const [scanTarget, setScanTarget] = useState(null);
   const [scanError, setScanError] = useState('');
   const [scanResult, setScanResult] = useState(null);
+  const [scanHistory, setScanHistory] = useState(null);
+  const [scanHistoryCursor, setScanHistoryCursor] = useState(null);
+  const [scanHistoryLoading, setScanHistoryLoading] = useState(false);
+  const [scanHistoryLoadingMore, setScanHistoryLoadingMore] = useState(false);
+  const [scanHistoryError, setScanHistoryError] = useState('');
+  const [activeScanId, setActiveScanId] = useState(null);
+
+  function clearSignedInWorkspace() {
+    setUser(null);
+    setSessionState('signed-out');
+    setRepositories([]);
+    setRepositoryState('idle');
+    setScanTarget(null);
+    setScanError('');
+    setScanResult(null);
+    setScanHistory(null);
+    setScanHistoryCursor(null);
+    setScanHistoryError('');
+    setActiveScanId(null);
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -113,8 +167,7 @@ export default function App() {
         });
 
         if (response.status === 401) {
-          setUser(null);
-          setSessionState('signed-out');
+          clearSignedInWorkspace();
           return;
         }
 
@@ -166,10 +219,7 @@ export default function App() {
         });
 
         if (response.status === 401) {
-          setUser(null);
-          setSessionState('signed-out');
-          setRepositories([]);
-          setRepositoryState('idle');
+          clearSignedInWorkspace();
           return;
         }
 
@@ -221,8 +271,7 @@ export default function App() {
         throw new Error('The logout request failed.');
       }
 
-      setUser(null);
-      setSessionState('signed-out');
+      clearSignedInWorkspace();
     } catch {
       setErrorMessage('Could not sign out. Please try again.');
     } finally {
@@ -231,7 +280,7 @@ export default function App() {
   }
 
   async function handleScan(repository) {
-    if (scanTarget !== null) {
+    if (scanTarget !== null || activeScanId !== null) {
       return;
     }
 
@@ -251,10 +300,7 @@ export default function App() {
       );
 
       if (response.status === 401) {
-        setUser(null);
-        setSessionState('signed-out');
-        setRepositories([]);
-        setRepositoryState('idle');
+        clearSignedInWorkspace();
         return;
       }
 
@@ -279,6 +325,26 @@ export default function App() {
       }
 
       setScanResult(payload.scan);
+      setScanHistory((currentScans) => {
+        if (currentScans === null) {
+          return currentScans;
+        }
+
+        const summary = {
+          id: payload.scan.id,
+          repositoryFullName: payload.scan.repositoryFullName,
+          defaultBranch: payload.scan.defaultBranch,
+          commitSha: payload.scan.commitSha,
+          status: payload.scan.status,
+          createdAt: payload.scan.createdAt,
+          completedAt: payload.scan.completedAt,
+        };
+
+        return [
+          summary,
+          ...currentScans.filter((scan) => scan.id !== summary.id),
+        ].slice(0, 20);
+      });
     } catch (error) {
       setScanError(
         error instanceof Error
@@ -287,6 +353,128 @@ export default function App() {
       );
     } finally {
       setScanTarget(null);
+    }
+  }
+
+  async function handleLoadScanHistory(cursor = null) {
+    const loadingMore = cursor !== null;
+
+    if (scanHistoryLoading || scanHistoryLoadingMore) {
+      return;
+    }
+
+    if (loadingMore) {
+      setScanHistoryLoadingMore(true);
+    } else {
+      setScanHistoryLoading(true);
+    }
+    setScanHistoryError('');
+
+    try {
+      const query = new URLSearchParams({ limit: '20' });
+
+      if (cursor) {
+        query.set('cursor', cursor);
+      }
+
+      const response = await fetch(`/api/scans?${query.toString()}`, {
+        credentials: 'include',
+      });
+
+      if (response.status === 401) {
+        clearSignedInWorkspace();
+        return;
+      }
+
+      let payload;
+
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error('The scan history response was invalid.');
+      }
+
+      if (!response.ok) {
+        const message =
+          typeof payload?.error === 'string' && payload.error.length <= 300
+            ? payload.error
+            : 'Could not load scan history.';
+        throw new Error(message);
+      }
+
+      if (!isScanHistoryResponse(payload)) {
+        throw new Error('The scan history response was invalid.');
+      }
+
+      setScanHistory((currentScans) => {
+        if (!loadingMore || currentScans === null) {
+          return payload.scans;
+        }
+
+        const existingIds = new Set(currentScans.map((scan) => scan.id));
+        return [
+          ...currentScans,
+          ...payload.scans.filter((scan) => !existingIds.has(scan.id)),
+        ];
+      });
+      setScanHistoryCursor(payload.nextCursor);
+    } catch (error) {
+      setScanHistoryError(
+        error instanceof Error
+          ? error.message
+          : 'Could not load scan history.',
+      );
+    } finally {
+      setScanHistoryLoading(false);
+      setScanHistoryLoadingMore(false);
+    }
+  }
+
+  async function handleViewScan(scanId) {
+    if (activeScanId !== null || scanTarget !== null) {
+      return;
+    }
+
+    setActiveScanId(scanId);
+    setScanError('');
+
+    try {
+      const response = await fetch(`/api/scans/${encodeURIComponent(scanId)}`, {
+        credentials: 'include',
+      });
+
+      if (response.status === 401) {
+        clearSignedInWorkspace();
+        return;
+      }
+
+      let payload;
+
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error('The scan response was invalid.');
+      }
+
+      if (!response.ok) {
+        const message =
+          typeof payload?.error === 'string' && payload.error.length <= 300
+            ? payload.error
+            : 'Could not load scan results.';
+        throw new Error(message);
+      }
+
+      if (!isScanResponse(payload?.scan)) {
+        throw new Error('The scan response was invalid.');
+      }
+
+      setScanResult(payload.scan);
+    } catch (error) {
+      setScanError(
+        error instanceof Error ? error.message : 'Could not load scan results.',
+      );
+    } finally {
+      setActiveScanId(null);
     }
   }
 
@@ -328,7 +516,11 @@ export default function App() {
             <section
               className="repository-section"
               aria-labelledby="repositories-title"
-              aria-busy={repositoryState === 'loading' || scanTarget !== null}
+              aria-busy={
+                repositoryState === 'loading' ||
+                scanTarget !== null ||
+                activeScanId !== null
+              }
             >
               <h2 id="repositories-title">Public repositories</h2>
               {repositoryState === 'loading' ? (
@@ -377,7 +569,7 @@ export default function App() {
                             className="auth-button"
                             type="button"
                             onClick={() => handleScan(repository)}
-                            disabled={scanTarget !== null}
+                            disabled={scanTarget !== null || activeScanId !== null}
                           >
                             {scanTarget === repository.id
                               ? 'Scanning…'
@@ -417,7 +609,12 @@ export default function App() {
                     {scanResult.findings.length} finding
                     {scanResult.findings.length === 1 ? '' : 's'}
                   </p>
-                  {scanResult.findings.length === 0 ? (
+                  {scanResult.status !== 'completed' ? (
+                    <p>
+                      This scan is {scanResult.status}; findings are not
+                      available.
+                    </p>
+                  ) : scanResult.findings.length === 0 ? (
                     <p>No findings were reported by the configured Semgrep rules.</p>
                   ) : (
                     <ul className="scan-finding-list">
@@ -447,12 +644,27 @@ export default function App() {
                   )}
                 </section>
               ) : null}
+              <ScanHistory
+                scans={scanHistory}
+                nextCursor={scanHistoryCursor}
+                isLoading={scanHistoryLoading}
+                isLoadingMore={scanHistoryLoadingMore}
+                activeScanId={
+                  scanTarget !== null ? 'scan-running' : activeScanId
+                }
+                error={scanHistoryError}
+                onLoad={handleLoadScanHistory}
+                onLoadMore={handleLoadScanHistory}
+                onViewScan={handleViewScan}
+              />
             </section>
             <button
               className="auth-button"
               type="button"
               onClick={handleSignOut}
-              disabled={isSigningOut || scanTarget !== null}
+              disabled={
+                isSigningOut || scanTarget !== null || activeScanId !== null
+              }
             >
               {isSigningOut ? 'Signing out…' : 'Sign out'}
             </button>
