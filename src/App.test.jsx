@@ -32,6 +32,35 @@ function createRepositoryResponse(repositories = [], hasMore = false) {
   };
 }
 
+function createScanResponse(overrides = {}) {
+  return {
+    ok: true,
+    status: 201,
+    json: async () => ({
+      scan: {
+        id: 'a'.repeat(24),
+        repositoryFullName: testRepository.fullName,
+        defaultBranch: 'main',
+        commitSha: 'b'.repeat(40),
+        status: 'completed',
+        findings: [
+          {
+            tool: 'semgrep',
+            ruleId: 'repoguard.javascript.dynamic-code-execution',
+            severity: 'high',
+            title: 'Dynamic Code Execution',
+            message: 'Avoid evaluating strings as code.',
+            filePath: 'src/index.js',
+            startLine: 3,
+            endLine: 3,
+          },
+        ],
+        ...overrides,
+      },
+    }),
+  };
+}
+
 beforeEach(() => {
   globalThis.fetch = jest.fn();
 });
@@ -206,5 +235,83 @@ describe('App workspace', () => {
       'Could not sign out. Please try again.',
     );
     expect(signOutButton.disabled).toBe(false);
+  });
+
+  test('starts a scan and displays its returned findings', async () => {
+    globalThis.fetch
+      .mockResolvedValueOnce(createSessionResponse())
+      .mockResolvedValueOnce(createRepositoryResponse([testRepository]))
+      .mockResolvedValueOnce(createScanResponse());
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Run security scan' }),
+    );
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Scan results for kartik/repoguard',
+      }),
+    ).toBeTruthy();
+    expect(screen.getByText('Avoid evaluating strings as code.')).toBeTruthy();
+    expect(screen.getByText('HIGH')).toBeTruthy();
+    expect(screen.getByText('src/index.js:3')).toBeTruthy();
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      3,
+      '/api/repositories/repoguard/scans',
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repositoryId: 42 }),
+      },
+    );
+  });
+
+  test('shows a safe error when the scan request is rejected', async () => {
+    globalThis.fetch
+      .mockResolvedValueOnce(createSessionResponse())
+      .mockResolvedValueOnce(createRepositoryResponse([testRepository]))
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({ error: 'Repository scan rate limit exceeded.' }),
+      });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Run security scan' }),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'Repository scan rate limit exceeded.',
+    );
+    expect(screen.queryByText('internal server detail')).toBeNull();
+  });
+
+  test('returns to sign-in when the scan request reports an expired session', async () => {
+    globalThis.fetch
+      .mockResolvedValueOnce(createSessionResponse())
+      .mockResolvedValueOnce(createRepositoryResponse([testRepository]))
+      .mockResolvedValueOnce({ ok: false, status: 401 });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Run security scan' }),
+    );
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Connect your GitHub account',
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Run security scan' })).toBeNull();
   });
 });
