@@ -1,5 +1,6 @@
 import Scan from '../models/Scan.js';
 import { fetchPublicRepositorySnapshot } from './publicRepositorySnapshot.js';
+import { reviewFindingsWithGemini } from './geminiReviewService.js';
 import { runSemgrepScan } from './semgrepRunner.js';
 
 const GITHUB_API_VERSION = '2026-03-10';
@@ -10,6 +11,7 @@ const REPOSITORY_FULL_NAME_PATTERN =
   /^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const COMMIT_SHA_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 const MAX_FINDINGS_PER_SCAN = 1000;
+const MAX_AI_FINDINGS_PER_SCAN = 25;
 const SEMGREP_SEVERITY = new Map([
   ['ERROR', 'high'],
   ['WARNING', 'medium'],
@@ -236,6 +238,27 @@ function toSafeScanError(error, scanId) {
   return new RepositoryScanServiceError('Repository scan failed.', 502, scanId);
 }
 
+async function addAiReviews(scan) {
+  if (
+    typeof process.env.GEMINI_API_KEY !== 'string' ||
+    process.env.GEMINI_API_KEY.trim().length === 0
+  ) {
+    scan.aiReviewStatus = 'not_configured';
+    scan.aiReviews = [];
+    return;
+  }
+
+  try {
+    scan.aiReviews = await reviewFindingsWithGemini(
+      scan.findings.slice(0, MAX_AI_FINDINGS_PER_SCAN),
+    );
+    scan.aiReviewStatus = 'completed';
+  } catch {
+    scan.aiReviews = [];
+    scan.aiReviewStatus = 'failed';
+  }
+}
+
 export async function createRepositoryScan(input) {
   const request = validateRequest(input ?? {});
   const repository = await getPublicRepository({
@@ -277,12 +300,17 @@ export async function createRepositoryScan(input) {
     }
 
     scan.findings = semgrepResult.findings.map(toScanFinding);
+    await addAiReviews(scan);
     scan.status = 'completed';
     scan.completedAt = new Date();
     await scan.save();
     return scan;
   } catch (error) {
     scan.findings = [];
+    scan.aiReviews = [];
+    if (scan.aiReviewStatus === 'completed') {
+      scan.aiReviewStatus = 'failed';
+    }
     scan.status = 'failed';
     scan.completedAt = new Date();
 
