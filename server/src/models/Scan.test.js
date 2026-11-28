@@ -28,6 +28,16 @@ function createValidFinding(overrides = {}) {
   };
 }
 
+function createValidAIReview(overrides = {}) {
+  return {
+    findingIndex: 0,
+    explanation: 'Dynamic code execution can run attacker-controlled input.',
+    remediation: 'Replace dynamic evaluation with an explicit parser.',
+    confidence: 'medium',
+    ...overrides,
+  };
+}
+
 describe('Scan model', () => {
   it('defaults a valid scan to queued with no findings', async () => {
     const scan = createValidScan();
@@ -35,6 +45,7 @@ describe('Scan model', () => {
     await expect(scan.validate()).resolves.toBeUndefined();
     expect(scan.status).toBe('queued');
     expect(scan.findings).toHaveLength(0);
+    expect(scan.aiReviews).toHaveLength(0);
     expect(scan.completedAt).toBeNull();
   });
 
@@ -44,6 +55,39 @@ describe('Scan model', () => {
     await expect(scan.validate()).resolves.toBeUndefined();
     expect(scan.findings[0].filePath).toBe('src/components/Example.jsx');
     expect(scan.findings[0].toObject()).not.toHaveProperty('_id');
+  });
+
+  it('accepts a valid AI review without adding a subdocument ID', async () => {
+    const scan = createValidScan({
+      findings: [createValidFinding()],
+      aiReviews: [createValidAIReview()],
+    });
+
+    await expect(scan.validate()).resolves.toBeUndefined();
+    expect(scan.aiReviews[0].findingIndex).toBe(0);
+    expect(scan.aiReviews[0].toObject()).not.toHaveProperty('_id');
+  });
+
+  it.each([
+    { findingIndex: -1 },
+    { findingIndex: 0.5 },
+    { findingIndex: 1000 },
+    { confidence: 'certain' },
+  ])('rejects invalid AI review metadata: %o', async (overrides) => {
+    const scan = createValidScan({
+      findings: [createValidFinding()],
+      aiReviews: [createValidAIReview(overrides)],
+    });
+
+    await expect(scan.validate()).rejects.toThrow();
+  });
+
+  it('rejects AI review text longer than the storage limit', async () => {
+    const scan = createValidScan({
+      aiReviews: [createValidAIReview({ explanation: 'x'.repeat(2001) })],
+    });
+
+    await expect(scan.validate()).rejects.toThrow();
   });
 
   it('normalizes a 64-character commit SHA', async () => {
@@ -109,6 +153,17 @@ describe('Scan model', () => {
 
     await expect(scan.validate()).rejects.toThrow(
       'A scan cannot store more than 1000 findings.',
+    );
+  });
+
+  it('caps the number of AI reviews stored in one scan', async () => {
+    const aiReviews = Array.from({ length: 26 }, (_, findingIndex) =>
+      createValidAIReview({ findingIndex }),
+    );
+    const scan = createValidScan({ aiReviews });
+
+    await expect(scan.validate()).rejects.toThrow(
+      'A scan cannot store more than 25 AI reviews.',
     );
   });
 
