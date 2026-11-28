@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 
 const MAX_FINDINGS_PER_SCAN = 1000;
+const MAX_AI_REVIEWS_PER_SCAN = 25;
 const repositoryFullNamePattern =
   /^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const commitShaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
@@ -114,6 +115,39 @@ export const scanFindingSchema = new mongoose.Schema(
   { _id: false, strict: 'throw' },
 );
 
+export const scanAiReviewSchema = new mongoose.Schema(
+  {
+    findingIndex: {
+      type: Number,
+      required: true,
+      min: 0,
+      max: MAX_FINDINGS_PER_SCAN - 1,
+      validate: {
+        validator: Number.isSafeInteger,
+        message: 'AI review finding indexes must be non-negative integers.',
+      },
+    },
+    explanation: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 2000,
+    },
+    remediation: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 2000,
+    },
+    confidence: {
+      type: String,
+      required: true,
+      enum: ['low', 'medium', 'high'],
+    },
+  },
+  { _id: false, strict: 'throw' },
+);
+
 export const scanSchema = new mongoose.Schema(
   {
     userId: {
@@ -170,6 +204,14 @@ export const scanSchema = new mongoose.Schema(
       validate: {
         validator: (findings) => findings.length <= MAX_FINDINGS_PER_SCAN,
         message: `A scan cannot store more than ${MAX_FINDINGS_PER_SCAN} findings.`,
+      },
+    },
+    aiReviews: {
+      type: [scanAiReviewSchema],
+      default: [],
+      validate: {
+        validator: (reviews) => reviews.length <= MAX_AI_REVIEWS_PER_SCAN,
+        message: `A scan cannot store more than ${MAX_AI_REVIEWS_PER_SCAN} AI reviews.`,
       },
     },
     completedAt: {
