@@ -10,7 +10,9 @@ import {
 const scanCreateMock = jest.fn();
 const fetchSnapshotMock = jest.fn();
 const runSemgrepScanMock = jest.fn();
+const reviewFindingsWithGeminiMock = jest.fn();
 const originalFetch = globalThis.fetch;
+const originalGeminiApiKey = process.env.GEMINI_API_KEY;
 
 jest.unstable_mockModule('../models/Scan.js', () => ({
   default: { create: scanCreateMock },
@@ -20,6 +22,9 @@ jest.unstable_mockModule('./publicRepositorySnapshot.js', () => ({
 }));
 jest.unstable_mockModule('./semgrepRunner.js', () => ({
   runSemgrepScan: runSemgrepScanMock,
+}));
+jest.unstable_mockModule('./geminiReviewService.js', () => ({
+  reviewFindingsWithGemini: reviewFindingsWithGeminiMock,
 }));
 
 const { createRepositoryScan, RepositoryScanServiceError } = await import(
@@ -63,8 +68,10 @@ function configureScanDocument() {
   const scan = {
     _id: { toString: () => 'scan-123' },
     status: 'queued',
+    aiReviewStatus: 'not_started',
     statusHistory: [],
     findings: [],
+    aiReviews: [],
     completedAt: null,
     save: jest.fn().mockImplementation(async () => {
       scan.statusHistory.push(scan.status);
@@ -79,12 +86,53 @@ beforeEach(() => {
   scanCreateMock.mockReset();
   fetchSnapshotMock.mockReset();
   runSemgrepScanMock.mockReset();
+  reviewFindingsWithGeminiMock.mockReset();
+  delete process.env.GEMINI_API_KEY;
   globalThis.fetch = jest.fn();
 });
 
 afterAll(() => {
   globalThis.fetch = originalFetch;
+
+  if (originalGeminiApiKey === undefined) {
+    delete process.env.GEMINI_API_KEY;
+  } else {
+    process.env.GEMINI_API_KEY = originalGeminiApiKey;
+  }
 });
+
+function configureSuccessfulAnalysis(findings) {
+  configureGitHubResponses();
+  fetchSnapshotMock.mockResolvedValue({
+    repositoryFullName: 'repo-user/project',
+    commitSha,
+    files: [],
+    truncated: false,
+  });
+  runSemgrepScanMock.mockResolvedValue({ complete: true, findings });
+}
+
+function createSemgrepFinding(index) {
+  return {
+    ruleId: `repoguard.javascript.rule-${index}`,
+    message: 'Review this security finding.',
+    severity: 'WARNING',
+    location: {
+      path: `src/file-${index}.js`,
+      start: { line: index + 1 },
+      end: { line: index + 1 },
+    },
+  };
+}
+
+function createGeminiReview(findingIndex) {
+  return {
+    findingIndex,
+    explanation: 'This pattern may expose untrusted data to an unsafe operation.',
+    remediation: 'Validate the input and use a safe operation.',
+    confidence: 'medium',
+  };
+}
 
 describe('repository scan service', () => {
   it('verifies the public repository, scans its default-branch commit, and stores findings', async () => {
@@ -129,6 +177,8 @@ describe('repository scan service', () => {
     expect(result).toBe(scan);
     expect(scan.statusHistory).toEqual(['running', 'completed']);
     expect(scan.status).toBe('completed');
+    expect(scan.aiReviewStatus).toBe('not_configured');
+    expect(scan.aiReviews).toEqual([]);
     expect(scan.completedAt).toBeInstanceOf(Date);
     expect(scan.findings).toEqual([
       {
@@ -177,6 +227,7 @@ describe('repository scan service', () => {
     expect(runSemgrepScanMock).toHaveBeenCalledWith(
       await fetchSnapshotMock.mock.results[0].value,
     );
+    expect(reviewFindingsWithGeminiMock).not.toHaveBeenCalled();
     expect(
       globalThis.fetch.mock.calls.map(([url]) => url.toString()),
     ).toEqual([
@@ -188,6 +239,45 @@ describe('repository scan service', () => {
       'User-Agent': 'RepoGuard',
       'X-GitHub-Api-Version': '2026-03-10',
     });
+  });
+
+  it('reviews and stores at most 25 findings when Gemini is configured', async () => {
+    const scan = configureScanDocument();
+    const findings = Array.from({ length: 30 }, (_, index) =>
+      createSemgrepFinding(index),
+    );
+    const reviews = Array.from({ length: 25 }, (_, index) =>
+      createGeminiReview(index),
+    );
+    process.env.GEMINI_API_KEY = 'test-gemini-api-key';
+    configureSuccessfulAnalysis(findings);
+    reviewFindingsWithGeminiMock.mockResolvedValue(reviews);
+
+    await createRepositoryScan(requestInput);
+
+    expect(reviewFindingsWithGeminiMock).toHaveBeenCalledWith(
+      scan.findings.slice(0, 25),
+    );
+    expect(scan.aiReviewStatus).toBe('completed');
+    expect(scan.aiReviews).toEqual(reviews);
+    expect(scan.findings).toHaveLength(30);
+    expect(scan.status).toBe('completed');
+  });
+
+  it('keeps Semgrep results when Gemini review fails', async () => {
+    const scan = configureScanDocument();
+    process.env.GEMINI_API_KEY = 'test-gemini-api-key';
+    configureSuccessfulAnalysis([createSemgrepFinding(0)]);
+    reviewFindingsWithGeminiMock.mockRejectedValue(
+      new Error('Provider details must not escape into scan responses.'),
+    );
+
+    await createRepositoryScan(requestInput);
+
+    expect(scan.findings).toHaveLength(1);
+    expect(scan.aiReviews).toEqual([]);
+    expect(scan.aiReviewStatus).toBe('failed');
+    expect(scan.status).toBe('completed');
   });
 
   it('rejects a private or mismatched repository before creating a scan', async () => {
