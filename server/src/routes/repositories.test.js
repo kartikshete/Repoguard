@@ -245,6 +245,16 @@ describe('repository listing route', () => {
       defaultBranch: 'main',
       commitSha: 'a'.repeat(40),
       status: 'completed',
+      aiReviewStatus: 'completed',
+      aiReviews: [
+        {
+          findingIndex: 0,
+          explanation: 'Dynamic execution can run attacker-controlled input.',
+          remediation: 'Use explicit parsing instead of dynamic evaluation.',
+          confidence: 'medium',
+          _id: 'internal-review-id',
+        },
+      ],
       findings: [
         {
           tool: 'semgrep',
@@ -280,6 +290,15 @@ describe('repository listing route', () => {
         defaultBranch: 'main',
         commitSha: 'a'.repeat(40),
         status: 'completed',
+        aiReviewStatus: 'completed',
+        aiReviews: [
+          {
+            findingIndex: 0,
+            explanation: 'Dynamic execution can run attacker-controlled input.',
+            remediation: 'Use explicit parsing instead of dynamic evaluation.',
+            confidence: 'medium',
+          },
+        ],
         findings: [
           {
             tool: 'semgrep',
