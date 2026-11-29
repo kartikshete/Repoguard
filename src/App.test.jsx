@@ -43,6 +43,15 @@ function createScanResponse(overrides = {}) {
         defaultBranch: 'main',
         commitSha: 'b'.repeat(40),
         status: 'completed',
+        aiReviewStatus: 'completed',
+        aiReviews: [
+          {
+            findingIndex: 0,
+            explanation: 'Dynamic execution can run attacker-controlled input.',
+            remediation: 'Use explicit parsing instead of dynamic evaluation.',
+            confidence: 'medium',
+          },
+        ],
         findings: [
           {
             tool: 'semgrep',
@@ -67,6 +76,7 @@ const testScanSummary = {
   defaultBranch: 'main',
   commitSha: 'd'.repeat(40),
   status: 'completed',
+  aiReviewStatus: 'not_configured',
   createdAt: '2026-11-28T10:00:00.000Z',
   completedAt: '2026-11-28T10:00:05.000Z',
 };
@@ -86,6 +96,15 @@ function createStoredScanResponse(overrides = {}) {
     json: async () => ({
       scan: {
         ...testScanSummary,
+        aiReviewStatus: 'completed',
+        aiReviews: [
+          {
+            findingIndex: 0,
+            explanation: 'Dynamic execution can run attacker-controlled input.',
+            remediation: 'Use explicit parsing instead of dynamic evaluation.',
+            confidence: 'medium',
+          },
+        ],
         findings: [
           {
             tool: 'semgrep',
@@ -301,6 +320,13 @@ describe('App workspace', () => {
     expect(screen.getByText('Avoid evaluating strings as code.')).toBeTruthy();
     expect(screen.getByText('HIGH')).toBeTruthy();
     expect(screen.getByText('src/index.js:3')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Gemini review guidance' })).toBeTruthy();
+    expect(
+      screen.getByText('Dynamic execution can run attacker-controlled input.'),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('Use explicit parsing instead of dynamic evaluation.'),
+    ).toBeTruthy();
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       3,
       '/api/repositories/repoguard/scans',
@@ -311,6 +337,34 @@ describe('App workspace', () => {
         body: JSON.stringify({ repositoryId: 42 }),
       },
     );
+  });
+
+  test.each([
+    [
+      'not_configured',
+      'Gemini review is not configured. Static findings are shown.',
+    ],
+    [
+      'failed',
+      'Gemini review could not be completed. Static findings are still available.',
+    ],
+  ])('explains when Gemini review status is %s', async (aiReviewStatus, message) => {
+    globalThis.fetch
+      .mockResolvedValueOnce(createSessionResponse())
+      .mockResolvedValueOnce(createRepositoryResponse([testRepository]))
+      .mockResolvedValueOnce(
+        createScanResponse({ aiReviewStatus, aiReviews: [] }),
+      );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Run security scan' }),
+    );
+
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.getByText('Avoid evaluating strings as code.')).toBeTruthy();
   });
 
   test('shows a safe error when the scan request is rejected', async () => {
@@ -390,6 +444,9 @@ describe('App workspace', () => {
       }),
     ).toBeTruthy();
     expect(screen.getByText('Avoid evaluating strings as code.')).toBeTruthy();
+    expect(
+      screen.getByText('Dynamic execution can run attacker-controlled input.'),
+    ).toBeTruthy();
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       4,
       `/api/scans/${testScanSummary.id}`,
