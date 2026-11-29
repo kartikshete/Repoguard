@@ -430,6 +430,7 @@ describe('App workspace', () => {
       name: 'View results for kartik/repoguard',
     });
     expect(screen.getByText('Completed')).toBeTruthy();
+    expect(screen.getByText('Not configured')).toBeTruthy();
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       3,
       '/api/scans?limit=20',
@@ -460,6 +461,7 @@ describe('App workspace', () => {
       ...testScanSummary,
       id: 'f'.repeat(24),
       repositoryFullName: 'kartik/another-repository',
+      aiReviewStatus: 'failed',
     };
     globalThis.fetch
       .mockResolvedValueOnce(createSessionResponse())
@@ -484,6 +486,7 @@ describe('App workspace', () => {
         name: 'kartik/another-repository',
       }),
     ).toBeTruthy();
+    expect(screen.getByText('Failed')).toBeTruthy();
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       4,
       `/api/scans?limit=20&cursor=${cursor}`,
