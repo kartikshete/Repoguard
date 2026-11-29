@@ -15,6 +15,17 @@ function getStatusLabel(status) {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+function getAiReviewStatusLabel(status) {
+  const labels = {
+    not_started: 'Not started',
+    not_configured: 'Not configured',
+    completed: 'Completed',
+    failed: 'Failed',
+  };
+
+  return labels[status] ?? 'Not started';
+}
+
 export default function ScanHistory({
   scans = null,
   nextCursor = null,
@@ -84,6 +95,14 @@ export default function ScanHistory({
                   <span>{scan.defaultBranch}</span>
                   {' · Commit '}
                   <code>{scan.commitSha.slice(0, 12)}</code>
+                </p>
+                <p>
+                  Gemini review:{' '}
+                  <span
+                    className={`scan-status scan-status--${scan.aiReviewStatus}`}
+                  >
+                    {getAiReviewStatusLabel(scan.aiReviewStatus)}
+                  </span>
                 </p>
               </div>
               {scan.status === 'completed' ? (
