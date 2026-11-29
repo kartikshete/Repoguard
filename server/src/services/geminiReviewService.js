@@ -29,10 +29,20 @@ function normalizeFindingText(value, field, maximumLength) {
     throw new GeminiReviewServiceError(`Finding ${field} is too long.`, 400);
   }
 
-  return value
+  const normalizedValue = value
     .normalize('NFKC')
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .trim();
+
+  if (normalizedValue.length === 0) {
+    throw new GeminiReviewServiceError(`Finding ${field} is invalid.`, 400);
+  }
+
+  if (normalizedValue.length > maximumLength) {
+    throw new GeminiReviewServiceError(`Finding ${field} is too long.`, 400);
+  }
+
+  return normalizedValue;
 }
 
 function normalizeFindings(findings) {
