@@ -105,6 +105,32 @@ describe('Gemini review service', () => {
     expect(client.interactions.create).not.toHaveBeenCalled();
   });
 
+  it('uses the optional Gemini model environment override', async () => {
+    const originalModel = process.env.GEMINI_MODEL;
+    const client = createClient({
+      status: 'completed',
+      output_text: JSON.stringify({ analyses: [createAnalysis(0)] }),
+    });
+    process.env.GEMINI_MODEL = 'gemini-test-model';
+
+    try {
+      await reviewFindingsWithGemini([findings[0]], {
+        apiKey: 'test-api-key',
+        client,
+      });
+
+      expect(client.interactions.create.mock.calls[0][0].model).toBe(
+        'gemini-test-model',
+      );
+    } finally {
+      if (originalModel === undefined) {
+        delete process.env.GEMINI_MODEL;
+      } else {
+        process.env.GEMINI_MODEL = originalModel;
+      }
+    }
+  });
+
   it('rejects requests when the API key is not configured', async () => {
     const client = createClient(null);
 
@@ -118,7 +144,7 @@ describe('Gemini review service', () => {
     expect(client.interactions.create).not.toHaveBeenCalled();
   });
 
-  it('rejects invalid and oversized finding requests before calling Gemini', async () => {
+  it('rejects invalid, oversized, and normalization-empty input before Gemini', async () => {
     const client = createClient(null);
     const tooManyFindings = Array.from({ length: 26 }, () => findings[0]);
 
@@ -133,6 +159,18 @@ describe('Gemini review service', () => {
         apiKey: 'test-api-key',
         client,
       }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      reviewFindingsWithGemini(
+        [{ ...findings[0], title: '\u0000' }],
+        { apiKey: 'test-api-key', client },
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      reviewFindingsWithGemini(
+        [{ ...findings[0], title: '\uFB03'.repeat(67) }],
+        { apiKey: 'test-api-key', client },
+      ),
     ).rejects.toMatchObject({ status: 400 });
     expect(client.interactions.create).not.toHaveBeenCalled();
   });
