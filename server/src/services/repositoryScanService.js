@@ -1,6 +1,7 @@
 import Scan from '../models/Scan.js';
 import { fetchPublicRepositorySnapshot } from './publicRepositorySnapshot.js';
 import { reviewFindingsWithGemini } from './geminiReviewService.js';
+import { NpmAuditRunnerError, runNpmAudit } from './npmAuditRunner.js';
 import { runSemgrepScan } from './semgrepRunner.js';
 
 const GITHUB_API_VERSION = '2026-03-10';
@@ -12,6 +13,7 @@ const REPOSITORY_FULL_NAME_PATTERN =
 const COMMIT_SHA_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 const MAX_FINDINGS_PER_SCAN = 1000;
 const MAX_AI_FINDINGS_PER_SCAN = 25;
+const SCAN_SEVERITIES = new Set(['critical', 'high', 'medium', 'low', 'info']);
 const SEMGREP_SEVERITY = new Map([
   ['ERROR', 'high'],
   ['WARNING', 'medium'],
@@ -209,10 +211,72 @@ function toScanFinding(finding) {
   };
 }
 
+function toNpmAuditScanFinding(finding) {
+  if (
+    finding?.tool !== 'npm-audit' ||
+    typeof finding.ruleId !== 'string' ||
+    finding.ruleId.length === 0 ||
+    finding.ruleId.length > 200 ||
+    !SCAN_SEVERITIES.has(finding.severity) ||
+    typeof finding.title !== 'string' ||
+    finding.title.length === 0 ||
+    finding.title.length > 200 ||
+    typeof finding.message !== 'string' ||
+    finding.message.length === 0 ||
+    finding.message.length > 5000 ||
+    finding.filePath !== null ||
+    finding.startLine !== null ||
+    finding.endLine !== null ||
+    (finding.referenceUrl !== null && typeof finding.referenceUrl !== 'string')
+  ) {
+    throw new RepositoryScanServiceError('npm audit returned an invalid finding.', 502);
+  }
+
+  if (finding.referenceUrl !== null) {
+    let referenceUrl;
+
+    try {
+      referenceUrl = new URL(finding.referenceUrl);
+    } catch {
+      throw new RepositoryScanServiceError('npm audit returned an invalid finding.', 502);
+    }
+
+    if (
+      finding.referenceUrl.length > 2048 ||
+      referenceUrl.protocol !== 'https:' ||
+      referenceUrl.username ||
+      referenceUrl.password ||
+      referenceUrl.port
+    ) {
+      throw new RepositoryScanServiceError('npm audit returned an invalid finding.', 502);
+    }
+  }
+
+  return {
+    tool: 'npm-audit',
+    ruleId: finding.ruleId,
+    severity: finding.severity,
+    title: finding.title,
+    message: finding.message,
+    filePath: null,
+    startLine: null,
+    endLine: null,
+    referenceUrl: finding.referenceUrl,
+  };
+}
+
 function toSafeScanError(error, scanId) {
   if (error instanceof RepositoryScanServiceError) {
     error.scanId = scanId;
     return error;
+  }
+
+  if (error instanceof NpmAuditRunnerError && error.status === 503) {
+    return new RepositoryScanServiceError(
+      'npm audit scanner is unavailable.',
+      503,
+      scanId,
+    );
   }
 
   if (error?.status === 413) {
@@ -283,7 +347,21 @@ export async function createRepositoryScan(input) {
       repositoryFullName: repository.full_name,
       commitSha,
     });
-    const semgrepResult = await runSemgrepScan(snapshot);
+    const [semgrepOutcome, npmAuditOutcome] = await Promise.allSettled([
+      runSemgrepScan(snapshot),
+      runNpmAudit(snapshot),
+    ]);
+
+    if (semgrepOutcome.status === 'rejected') {
+      throw semgrepOutcome.reason;
+    }
+
+    if (npmAuditOutcome.status === 'rejected') {
+      throw npmAuditOutcome.reason;
+    }
+
+    const semgrepResult = semgrepOutcome.value;
+    const npmAuditResult = npmAuditOutcome.value;
 
     if (!semgrepResult.complete) {
       throw new RepositoryScanServiceError(
@@ -292,14 +370,31 @@ export async function createRepositoryScan(input) {
       );
     }
 
-    if (semgrepResult.findings.length > MAX_FINDINGS_PER_SCAN) {
+    if (
+      !npmAuditResult ||
+      npmAuditResult.scanner !== 'npm-audit' ||
+      !['completed', 'not_applicable'].includes(npmAuditResult.status) ||
+      !Array.isArray(npmAuditResult.findings) ||
+      (npmAuditResult.status === 'not_applicable' &&
+        npmAuditResult.findings.length !== 0)
+    ) {
+      throw new RepositoryScanServiceError('npm audit returned an invalid scan result.', 502);
+    }
+
+    if (
+      semgrepResult.findings.length + npmAuditResult.findings.length >
+      MAX_FINDINGS_PER_SCAN
+    ) {
       throw new RepositoryScanServiceError(
         'Scan produced more findings than the storage limit.',
         502,
       );
     }
 
-    scan.findings = semgrepResult.findings.map(toScanFinding);
+    scan.findings = [
+      ...semgrepResult.findings.map(toScanFinding),
+      ...npmAuditResult.findings.map(toNpmAuditScanFinding),
+    ];
     await addAiReviews(scan);
     scan.status = 'completed';
     scan.completedAt = new Date();
