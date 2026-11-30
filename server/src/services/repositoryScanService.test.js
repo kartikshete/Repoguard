@@ -10,9 +10,18 @@ import {
 const scanCreateMock = jest.fn();
 const fetchSnapshotMock = jest.fn();
 const runSemgrepScanMock = jest.fn();
+const runNpmAuditMock = jest.fn();
 const reviewFindingsWithGeminiMock = jest.fn();
 const originalFetch = globalThis.fetch;
 const originalGeminiApiKey = process.env.GEMINI_API_KEY;
+
+class MockNpmAuditRunnerError extends Error {
+  constructor(message, status = 502) {
+    super(message);
+    this.name = 'NpmAuditRunnerError';
+    this.status = status;
+  }
+}
 
 jest.unstable_mockModule('../models/Scan.js', () => ({
   default: { create: scanCreateMock },
@@ -22,6 +31,10 @@ jest.unstable_mockModule('./publicRepositorySnapshot.js', () => ({
 }));
 jest.unstable_mockModule('./semgrepRunner.js', () => ({
   runSemgrepScan: runSemgrepScanMock,
+}));
+jest.unstable_mockModule('./npmAuditRunner.js', () => ({
+  NpmAuditRunnerError: MockNpmAuditRunnerError,
+  runNpmAudit: runNpmAuditMock,
 }));
 jest.unstable_mockModule('./geminiReviewService.js', () => ({
   reviewFindingsWithGemini: reviewFindingsWithGeminiMock,
@@ -86,7 +99,14 @@ beforeEach(() => {
   scanCreateMock.mockReset();
   fetchSnapshotMock.mockReset();
   runSemgrepScanMock.mockReset();
+  runNpmAuditMock.mockReset();
   reviewFindingsWithGeminiMock.mockReset();
+  runNpmAuditMock.mockResolvedValue({
+    scanner: 'npm-audit',
+    status: 'not_applicable',
+    reason: 'root_lockfile_missing',
+    findings: [],
+  });
   delete process.env.GEMINI_API_KEY;
   globalThis.fetch = jest.fn();
 });
@@ -227,6 +247,9 @@ describe('repository scan service', () => {
     expect(runSemgrepScanMock).toHaveBeenCalledWith(
       await fetchSnapshotMock.mock.results[0].value,
     );
+    expect(runNpmAuditMock).toHaveBeenCalledWith(
+      await fetchSnapshotMock.mock.results[0].value,
+    );
     expect(reviewFindingsWithGeminiMock).not.toHaveBeenCalled();
     expect(
       globalThis.fetch.mock.calls.map(([url]) => url.toString()),
@@ -278,6 +301,122 @@ describe('repository scan service', () => {
     expect(scan.aiReviews).toEqual([]);
     expect(scan.aiReviewStatus).toBe('failed');
     expect(scan.status).toBe('completed');
+  });
+
+  it('merges normalized npm audit findings with Semgrep findings', async () => {
+    const scan = configureScanDocument();
+    configureSuccessfulAnalysis([createSemgrepFinding(0)]);
+    runNpmAuditMock.mockResolvedValue({
+      scanner: 'npm-audit',
+      status: 'completed',
+      findings: [
+        {
+          tool: 'npm-audit',
+          ruleId: 'npm.audit.high',
+          severity: 'high',
+          title: 'Vulnerable dependency: lodash',
+          message: 'lodash has a high severity vulnerability.',
+          filePath: null,
+          startLine: null,
+          endLine: null,
+          referenceUrl: 'https://github.com/advisories/GHSA-35jh-r3h4-6jhm',
+        },
+      ],
+    });
+
+    await createRepositoryScan(requestInput);
+
+    expect(scan.status).toBe('completed');
+    expect(scan.findings).toHaveLength(2);
+    expect(scan.findings[0]).toMatchObject({ tool: 'semgrep' });
+    expect(scan.findings[1]).toEqual({
+      tool: 'npm-audit',
+      ruleId: 'npm.audit.high',
+      severity: 'high',
+      title: 'Vulnerable dependency: lodash',
+      message: 'lodash has a high severity vulnerability.',
+      filePath: null,
+      startLine: null,
+      endLine: null,
+      referenceUrl: 'https://github.com/advisories/GHSA-35jh-r3h4-6jhm',
+    });
+  });
+
+  it('fails the scan safely when npm audit is unavailable', async () => {
+    const scan = configureScanDocument();
+    configureSuccessfulAnalysis([createSemgrepFinding(0)]);
+    runNpmAuditMock.mockRejectedValue(
+      new MockNpmAuditRunnerError('Internal Docker error details.', 503),
+    );
+
+    await expect(createRepositoryScan(requestInput)).rejects.toMatchObject({
+      name: 'RepositoryScanServiceError',
+      status: 503,
+      scanId: 'scan-123',
+      message: 'npm audit scanner is unavailable.',
+    });
+    expect(scan.statusHistory).toEqual(['running', 'failed']);
+    expect(scan.status).toBe('failed');
+    expect(scan.findings).toEqual([]);
+  });
+
+  it('rejects invalid npm audit references and enforces the combined finding limit', async () => {
+    const invalidReferenceScan = configureScanDocument();
+    configureSuccessfulAnalysis([]);
+    runNpmAuditMock.mockResolvedValue({
+      scanner: 'npm-audit',
+      status: 'completed',
+      findings: [
+        {
+          tool: 'npm-audit',
+          ruleId: 'npm.audit.high',
+          severity: 'high',
+          title: 'Vulnerable dependency: lodash',
+          message: 'lodash has a high severity vulnerability.',
+          filePath: null,
+          startLine: null,
+          endLine: null,
+          referenceUrl: 'http://unsafe.example/advisory',
+        },
+      ],
+    });
+
+    await expect(createRepositoryScan(requestInput)).rejects.toMatchObject({
+      name: 'RepositoryScanServiceError',
+      status: 502,
+      message: 'npm audit returned an invalid finding.',
+    });
+    expect(invalidReferenceScan.status).toBe('failed');
+
+    const combinedLimitScan = configureScanDocument();
+    configureSuccessfulAnalysis(
+      Array.from({ length: 1000 }, (_, index) => createSemgrepFinding(index)),
+    );
+    runNpmAuditMock.mockResolvedValue({
+      scanner: 'npm-audit',
+      status: 'completed',
+      findings: [
+        {
+          tool: 'npm-audit',
+          ruleId: 'npm.audit.high',
+          severity: 'high',
+          title: 'Vulnerable dependency: lodash',
+          message: 'lodash has a high severity vulnerability.',
+          filePath: null,
+          startLine: null,
+          endLine: null,
+          referenceUrl: null,
+        },
+      ],
+    });
+
+    await expect(createRepositoryScan(requestInput)).rejects.toMatchObject({
+      name: 'RepositoryScanServiceError',
+      status: 502,
+      message: 'Scan produced more findings than the storage limit.',
+    });
+    expect(combinedLimitScan.status).toBe('failed');
+    expect(combinedLimitScan.findings).toEqual([]);
   });
 
   it('rejects a private or mismatched repository before creating a scan', async () => {
