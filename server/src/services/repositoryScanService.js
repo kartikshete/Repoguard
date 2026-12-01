@@ -347,28 +347,20 @@ export async function createRepositoryScan(input) {
       repositoryFullName: repository.full_name,
       commitSha,
     });
+    scan.npmAuditStatus = 'running';
+    await scan.save();
+
     const [semgrepOutcome, npmAuditOutcome] = await Promise.allSettled([
-      runSemgrepScan(snapshot),
-      runNpmAudit(snapshot),
+      Promise.resolve().then(() => runSemgrepScan(snapshot)),
+      Promise.resolve().then(() => runNpmAudit(snapshot)),
     ]);
 
-    if (semgrepOutcome.status === 'rejected') {
-      throw semgrepOutcome.reason;
-    }
-
     if (npmAuditOutcome.status === 'rejected') {
+      scan.npmAuditStatus = 'failed';
       throw npmAuditOutcome.reason;
     }
 
-    const semgrepResult = semgrepOutcome.value;
     const npmAuditResult = npmAuditOutcome.value;
-
-    if (!semgrepResult.complete) {
-      throw new RepositoryScanServiceError(
-        'Scan could not analyze the complete repository snapshot.',
-        502,
-      );
-    }
 
     if (
       !npmAuditResult ||
@@ -378,7 +370,23 @@ export async function createRepositoryScan(input) {
       (npmAuditResult.status === 'not_applicable' &&
         npmAuditResult.findings.length !== 0)
     ) {
+      scan.npmAuditStatus = 'failed';
       throw new RepositoryScanServiceError('npm audit returned an invalid scan result.', 502);
+    }
+
+    scan.npmAuditStatus = npmAuditResult.status;
+
+    if (semgrepOutcome.status === 'rejected') {
+      throw semgrepOutcome.reason;
+    }
+
+    const semgrepResult = semgrepOutcome.value;
+
+    if (!semgrepResult.complete) {
+      throw new RepositoryScanServiceError(
+        'Scan could not analyze the complete repository snapshot.',
+        502,
+      );
     }
 
     if (
@@ -403,6 +411,9 @@ export async function createRepositoryScan(input) {
   } catch (error) {
     scan.findings = [];
     scan.aiReviews = [];
+    if (scan.npmAuditStatus === 'running') {
+      scan.npmAuditStatus = 'failed';
+    }
     if (scan.aiReviewStatus === 'completed') {
       scan.aiReviewStatus = 'failed';
     }
