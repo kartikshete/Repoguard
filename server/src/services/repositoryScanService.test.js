@@ -82,12 +82,17 @@ function configureScanDocument() {
     _id: { toString: () => 'scan-123' },
     status: 'queued',
     aiReviewStatus: 'not_started',
+    npmAuditStatus: 'not_started',
     statusHistory: [],
+    npmAuditStatusHistory: [],
     findings: [],
     aiReviews: [],
     completedAt: null,
     save: jest.fn().mockImplementation(async () => {
-      scan.statusHistory.push(scan.status);
+      if (scan.statusHistory.at(-1) !== scan.status) {
+        scan.statusHistory.push(scan.status);
+      }
+      scan.npmAuditStatusHistory.push(scan.npmAuditStatus);
     }),
   };
 
@@ -198,6 +203,12 @@ describe('repository scan service', () => {
     expect(scan.statusHistory).toEqual(['running', 'completed']);
     expect(scan.status).toBe('completed');
     expect(scan.aiReviewStatus).toBe('not_configured');
+    expect(scan.npmAuditStatus).toBe('not_applicable');
+    expect(scan.npmAuditStatusHistory).toEqual([
+      'not_started',
+      'running',
+      'not_applicable',
+    ]);
     expect(scan.aiReviews).toEqual([]);
     expect(scan.completedAt).toBeInstanceOf(Date);
     expect(scan.findings).toEqual([
@@ -327,6 +338,7 @@ describe('repository scan service', () => {
     await createRepositoryScan(requestInput);
 
     expect(scan.status).toBe('completed');
+    expect(scan.npmAuditStatus).toBe('completed');
     expect(scan.findings).toHaveLength(2);
     expect(scan.findings[0]).toMatchObject({ tool: 'semgrep' });
     expect(scan.findings[1]).toEqual({
@@ -357,7 +369,28 @@ describe('repository scan service', () => {
     });
     expect(scan.statusHistory).toEqual(['running', 'failed']);
     expect(scan.status).toBe('failed');
+    expect(scan.npmAuditStatus).toBe('failed');
+    expect(scan.npmAuditStatusHistory).toEqual(['not_started', 'running', 'failed']);
     expect(scan.findings).toEqual([]);
+  });
+
+  it('keeps a completed npm audit status when Semgrep later fails', async () => {
+    const scan = configureScanDocument();
+    configureSuccessfulAnalysis([]);
+    runNpmAuditMock.mockResolvedValue({
+      scanner: 'npm-audit',
+      status: 'completed',
+      findings: [],
+    });
+    runSemgrepScanMock.mockRejectedValue(new Error('Semgrep failed internally.'));
+
+    await expect(createRepositoryScan(requestInput)).rejects.toMatchObject({
+      name: 'RepositoryScanServiceError',
+      status: 502,
+      scanId: 'scan-123',
+    });
+    expect(scan.status).toBe('failed');
+    expect(scan.npmAuditStatus).toBe('completed');
   });
 
   it('rejects invalid npm audit references and enforces the combined finding limit', async () => {
