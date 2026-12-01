@@ -45,6 +45,7 @@ describe('Scan model', () => {
     await expect(scan.validate()).resolves.toBeUndefined();
     expect(scan.status).toBe('queued');
     expect(scan.aiReviewStatus).toBe('not_started');
+    expect(scan.npmAuditStatus).toBe('not_started');
     expect(scan.findings).toHaveLength(0);
     expect(scan.aiReviews).toHaveLength(0);
     expect(scan.completedAt).toBeNull();
@@ -80,6 +81,21 @@ describe('Scan model', () => {
 
   it('rejects an unsupported AI review status', async () => {
     const scan = createValidScan({ aiReviewStatus: 'successful' });
+
+    await expect(scan.validate()).rejects.toThrow();
+  });
+
+  it.each(['not_started', 'running', 'not_applicable', 'completed', 'failed'])(
+    'accepts the npm audit status %s',
+    async (npmAuditStatus) => {
+      const scan = createValidScan({ npmAuditStatus });
+
+      await expect(scan.validate()).resolves.toBeUndefined();
+    },
+  );
+
+  it('rejects an unsupported npm audit status', async () => {
+    const scan = createValidScan({ npmAuditStatus: 'successful' });
 
     await expect(scan.validate()).rejects.toThrow();
   });
