@@ -42,6 +42,7 @@ function createScan(id, overrides = {}) {
     commitSha: 'a'.repeat(40),
     status: 'completed',
     aiReviewStatus: 'not_started',
+    npmAuditStatus: 'not_started',
     aiReviews: [],
     findings: [],
     createdAt: new Date('2026-11-28T10:00:00.000Z'),
@@ -90,7 +91,7 @@ describe('scan history and detail routes', () => {
     const firstScanId = 'a'.repeat(24);
     const secondScanId = 'b'.repeat(24);
     const query = createQuery([
-      createScan(firstScanId),
+      createScan(firstScanId, { npmAuditStatus: undefined }),
       createScan(secondScanId, { repositoryFullName: 'repo-user/another' }),
     ]);
     findMock.mockReturnValue(query);
@@ -99,7 +100,7 @@ describe('scan history and detail routes', () => {
 
     expect(findMock).toHaveBeenCalledWith({ userId: 'user-123' });
     expect(query.select).toHaveBeenCalledWith(
-      '_id repositoryFullName defaultBranch commitSha status aiReviewStatus createdAt completedAt',
+      '_id repositoryFullName defaultBranch commitSha status aiReviewStatus npmAuditStatus createdAt completedAt',
     );
     expect(query.sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
     expect(query.limit).toHaveBeenCalledWith(2);
@@ -113,6 +114,7 @@ describe('scan history and detail routes', () => {
           commitSha: 'a'.repeat(40),
           status: 'completed',
           aiReviewStatus: 'not_started',
+          npmAuditStatus: 'not_started',
           createdAt: '2026-11-28T10:00:00.000Z',
           completedAt: '2026-11-28T10:00:05.000Z',
         },
@@ -162,6 +164,7 @@ describe('scan history and detail routes', () => {
     const query = createQuery(
       createScan(scanId, {
         aiReviewStatus: 'completed',
+        npmAuditStatus: 'completed',
         aiReviews: [
           {
             findingIndex: 0,
@@ -183,6 +186,17 @@ describe('scan history and detail routes', () => {
             endLine: 3,
             referenceUrl: null,
           },
+          {
+            tool: 'npm-audit',
+            ruleId: 'npm.audit.high',
+            severity: 'high',
+            title: 'Vulnerable dependency: lodash',
+            message: 'lodash has a high severity vulnerability.',
+            filePath: null,
+            startLine: null,
+            endLine: null,
+            referenceUrl: 'https://github.com/advisories/GHSA-35jh-r3h4-6jhm',
+          },
         ],
         userId: 'private-user-id',
       }),
@@ -196,12 +210,13 @@ describe('scan history and detail routes', () => {
       userId: 'user-123',
     });
     expect(query.select).toHaveBeenCalledWith(
-      '_id repositoryFullName defaultBranch commitSha status aiReviewStatus aiReviews findings createdAt completedAt',
+      '_id repositoryFullName defaultBranch commitSha status aiReviewStatus npmAuditStatus aiReviews findings createdAt completedAt',
     );
     expect(response.body.scan).toMatchObject({
       id: scanId,
       repositoryFullName: 'repo-user/project',
       aiReviewStatus: 'completed',
+      npmAuditStatus: 'completed',
       aiReviews: [
         {
           findingIndex: 0,
@@ -218,6 +233,17 @@ describe('scan history and detail routes', () => {
           filePath: 'src/index.js',
           startLine: 3,
           endLine: 3,
+        },
+        {
+          tool: 'npm-audit',
+          ruleId: 'npm.audit.high',
+          severity: 'high',
+          title: 'Vulnerable dependency: lodash',
+          message: 'lodash has a high severity vulnerability.',
+          filePath: null,
+          startLine: null,
+          endLine: null,
+          referenceUrl: 'https://github.com/advisories/GHSA-35jh-r3h4-6jhm',
         },
       ],
     });
