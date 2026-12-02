@@ -26,6 +26,7 @@ function toScanSummary(scan) {
     commitSha: scan.commitSha,
     status: scan.status,
     aiReviewStatus: scan.aiReviewStatus ?? 'not_started',
+    npmAuditStatus: scan.npmAuditStatus ?? 'not_started',
     createdAt: scan.createdAt,
     completedAt: scan.completedAt,
   };
@@ -105,7 +106,7 @@ router.get('/', async (request, response, next) => {
 
     const results = await Scan.find(filter)
       .select(
-        '_id repositoryFullName defaultBranch commitSha status aiReviewStatus createdAt completedAt',
+        '_id repositoryFullName defaultBranch commitSha status aiReviewStatus npmAuditStatus createdAt completedAt',
       )
       .sort({ createdAt: -1, _id: -1 })
       .limit(pageSize + 1)
@@ -135,7 +136,7 @@ router.get('/:scanId', async (request, response, next) => {
       userId: request.auth.userId,
     })
       .select(
-        '_id repositoryFullName defaultBranch commitSha status aiReviewStatus aiReviews findings createdAt completedAt',
+        '_id repositoryFullName defaultBranch commitSha status aiReviewStatus npmAuditStatus aiReviews findings createdAt completedAt',
       )
       .lean();
 
