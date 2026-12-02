@@ -246,6 +246,7 @@ describe('repository listing route', () => {
       commitSha: 'a'.repeat(40),
       status: 'completed',
       aiReviewStatus: 'completed',
+      npmAuditStatus: 'completed',
       aiReviews: [
         {
           findingIndex: 0,
@@ -291,6 +292,7 @@ describe('repository listing route', () => {
         commitSha: 'a'.repeat(40),
         status: 'completed',
         aiReviewStatus: 'completed',
+        npmAuditStatus: 'completed',
         aiReviews: [
           {
             findingIndex: 0,
