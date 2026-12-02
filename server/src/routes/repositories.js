@@ -163,6 +163,7 @@ function toScanResponse(scan) {
     commitSha: scan.commitSha,
     status: scan.status,
     aiReviewStatus: scan.aiReviewStatus ?? 'not_started',
+    npmAuditStatus: scan.npmAuditStatus ?? 'not_started',
     aiReviews: (scan.aiReviews ?? []).map((review) => ({
       findingIndex: review.findingIndex,
       explanation: review.explanation,
