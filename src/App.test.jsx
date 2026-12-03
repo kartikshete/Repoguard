@@ -44,6 +44,7 @@ function createScanResponse(overrides = {}) {
         commitSha: 'b'.repeat(40),
         status: 'completed',
         aiReviewStatus: 'completed',
+        npmAuditStatus: 'completed',
         aiReviews: [
           {
             findingIndex: 0,
@@ -77,6 +78,7 @@ const testScanSummary = {
   commitSha: 'd'.repeat(40),
   status: 'completed',
   aiReviewStatus: 'not_configured',
+  npmAuditStatus: 'not_applicable',
   createdAt: '2026-11-28T10:00:00.000Z',
   completedAt: '2026-11-28T10:00:05.000Z',
 };
@@ -97,6 +99,7 @@ function createStoredScanResponse(overrides = {}) {
       scan: {
         ...testScanSummary,
         aiReviewStatus: 'completed',
+        npmAuditStatus: 'completed',
         aiReviews: [
           {
             findingIndex: 0,
@@ -318,6 +321,7 @@ describe('App workspace', () => {
       }),
     ).toBeTruthy();
     expect(screen.getByText('Avoid evaluating strings as code.')).toBeTruthy();
+    expect(screen.getByText('npm audit: Completed')).toBeTruthy();
     expect(screen.getByText('HIGH')).toBeTruthy();
     expect(screen.getByText('src/index.js:3')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Gemini review guidance' })).toBeTruthy();
@@ -342,11 +346,11 @@ describe('App workspace', () => {
   test.each([
     [
       'not_configured',
-      'Gemini review is not configured. Static findings are shown.',
+      'Gemini review is not configured. Scanner findings are shown.',
     ],
     [
       'failed',
-      'Gemini review could not be completed. Static findings are still available.',
+      'Gemini review could not be completed. Scanner findings are still available.',
     ],
   ])('explains when Gemini review status is %s', async (aiReviewStatus, message) => {
     globalThis.fetch
@@ -431,6 +435,7 @@ describe('App workspace', () => {
     });
     expect(screen.getByText('Completed')).toBeTruthy();
     expect(screen.getByText('Not configured')).toBeTruthy();
+    expect(screen.getByText('Not applicable')).toBeTruthy();
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       3,
       '/api/scans?limit=20',
@@ -445,6 +450,7 @@ describe('App workspace', () => {
       }),
     ).toBeTruthy();
     expect(screen.getByText('Avoid evaluating strings as code.')).toBeTruthy();
+    expect(screen.getByText('npm audit: Completed')).toBeTruthy();
     expect(
       screen.getByText('Dynamic execution can run attacker-controlled input.'),
     ).toBeTruthy();
