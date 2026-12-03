@@ -26,6 +26,18 @@ function getAiReviewStatusLabel(status) {
   return labels[status] ?? 'Not started';
 }
 
+function getNpmAuditStatusLabel(status) {
+  const labels = {
+    not_started: 'Not started',
+    running: 'Running',
+    not_applicable: 'Not applicable',
+    completed: 'Completed',
+    failed: 'Failed',
+  };
+
+  return labels[status] ?? 'Not started';
+}
+
 export default function ScanHistory({
   scans = null,
   nextCursor = null,
@@ -102,6 +114,14 @@ export default function ScanHistory({
                     className={`scan-status scan-status--${scan.aiReviewStatus}`}
                   >
                     {getAiReviewStatusLabel(scan.aiReviewStatus)}
+                  </span>
+                </p>
+                <p>
+                  npm audit:{' '}
+                  <span
+                    className={`scan-status scan-status--${scan.npmAuditStatus ?? 'not_started'}`}
+                  >
+                    {getNpmAuditStatusLabel(scan.npmAuditStatus)}
                   </span>
                 </p>
               </div>
