@@ -1,15 +1,17 @@
 # RepoGuard
 
-RepoGuard is an AI-assisted code review and security analysis platform. It connects to GitHub, scans public repositories with Semgrep, stores scan history, and can ask Gemini for guidance on scanner findings.
+RepoGuard is an AI-assisted code review and security analysis platform. It connects to GitHub, scans public repositories with Semgrep and npm audit where applicable, stores scan history, and can ask Gemini for guidance on scanner findings.
 
 ## Current features
 
 - GitHub OAuth sign-in and public repository listing.
 - Scans the verified default-branch commit of an owned public repository.
 - Runs local Semgrep security rules in a restricted Docker container.
+- Runs npm audit against a root `npm-shrinkwrap.json` or `package-lock.json` when present.
 - Stores findings and paginated scan history in MongoDB.
 - Optionally requests Gemini explanations and remediation guidance for up to 25 findings per scan.
-- Preserves Semgrep results when Gemini is unconfigured or unavailable.
+- Records whether npm audit completed, was not applicable, or failed.
+- Keeps scanner findings available when Gemini review is unconfigured or unavailable.
 
 ## Requirements
 
@@ -68,7 +70,15 @@ npm run dev
 
 Open `http://localhost:5173`. Vite proxies `/api` requests to `http://localhost:5000`. Set `REPOGUARD_API_PROXY_TARGET` if the API uses another local address.
 
-The first scan requires Docker to have access to the configured Semgrep image. The scanner does not fall back to fabricated findings if Docker or Semgrep is unavailable.
+The Semgrep image must be available to Docker before scanning. Repositories with a supported root npm lockfile also require the Node image. RepoGuard does not pull images during a scan:
+
+```bash
+docker pull semgrep/semgrep:1.187.0
+# Required when scanning repositories with npm lockfiles.
+docker pull node:22.23.4-alpine3.24
+```
+
+If Docker or a required scanner is unavailable, the scan fails instead of returning fabricated results. npm audit is not applicable when the repository has no root npm lockfile.
 
 ## Test and build
 
@@ -89,10 +99,12 @@ npm test -- --runInBand
 
 - RepoGuard scans public repositories and records the commit SHA used for each scan.
 - Semgrep receives a bounded repository snapshot in a read-only container with network access disabled.
+- npm audit receives only the root npm lockfile in a read-only, resource-limited container. It does not install dependencies or run repository scripts, and its npm user configuration is disabled.
+- npm audit requires network access to the public npm registry. The dependency tree from the lockfile is sent to that registry to request vulnerability information; repositories containing private package names should account for that disclosure.
 - Gemini review is optional. RepoGuard sends finding metadata (tool, rule ID, severity, title, and scanner message), not repository source, file paths, or line numbers.
 - Gemini output is schema-validated before it is stored. Treat generated explanations and remediation as suggestions that require developer review.
-- A scan records whether Gemini review completed, was not configured, or failed. Semgrep results remain available if Gemini review fails.
+- Scan history records whether npm audit completed, was not applicable, or failed, and whether Gemini review completed, was not configured, or failed. Scanner failures do not produce a completed scan.
 
 ## Current scope
 
-The current scanning pipeline uses the configured local Semgrep rules. ESLint, npm audit, pull request automation, and deployment workflows are not yet part of the active scan pipeline.
+The active scan pipeline uses the configured local Semgrep rules and npm audit for repositories with a root npm lockfile. ESLint, pull request automation, and deployment workflows are not yet part of the active scan pipeline.
