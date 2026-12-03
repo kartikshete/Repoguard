@@ -7,6 +7,24 @@ const AI_REVIEW_STATUSES = new Set([
   'completed',
   'failed',
 ]);
+const NPM_AUDIT_STATUSES = new Set([
+  'not_started',
+  'running',
+  'not_applicable',
+  'completed',
+  'failed',
+]);
+const NPM_AUDIT_STATUS_LABELS = {
+  not_started: 'Not started',
+  running: 'Running',
+  not_applicable: 'Not applicable',
+  completed: 'Completed',
+  failed: 'Failed',
+};
+
+function getNpmAuditStatusLabel(status) {
+  return NPM_AUDIT_STATUS_LABELS[status] ?? 'Not started';
+}
 
 function isSafeGitHubUrl(value) {
   if (typeof value !== 'string') {
@@ -98,6 +116,7 @@ function isScanResponse(scan) {
     /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(scan.commitSha) &&
     ['queued', 'running', 'completed', 'failed'].includes(scan.status) &&
     AI_REVIEW_STATUSES.has(scan.aiReviewStatus) &&
+    NPM_AUDIT_STATUSES.has(scan.npmAuditStatus ?? 'not_started') &&
     Array.isArray(scan.findings) &&
     scan.findings.every(isScanFinding) &&
     Array.isArray(scan.aiReviews) &&
@@ -120,6 +139,7 @@ function isScanSummary(scan) {
     /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(scan.commitSha) &&
     ['queued', 'running', 'completed', 'failed'].includes(scan.status) &&
     AI_REVIEW_STATUSES.has(scan.aiReviewStatus) &&
+    NPM_AUDIT_STATUSES.has(scan.npmAuditStatus ?? 'not_started') &&
     typeof scan.createdAt === 'string' &&
     Number.isFinite(Date.parse(scan.createdAt)) &&
     (scan.completedAt === null ||
@@ -368,6 +388,7 @@ export default function App() {
           commitSha: payload.scan.commitSha,
           status: payload.scan.status,
           aiReviewStatus: payload.scan.aiReviewStatus,
+          npmAuditStatus: payload.scan.npmAuditStatus ?? 'not_started',
           createdAt: payload.scan.createdAt,
           completedAt: payload.scan.completedAt,
         };
@@ -641,13 +662,17 @@ export default function App() {
                     {scanResult.findings.length} finding
                     {scanResult.findings.length === 1 ? '' : 's'}
                   </p>
+                  <p>
+                    npm audit:{' '}
+                    {getNpmAuditStatusLabel(scanResult.npmAuditStatus)}
+                  </p>
                   {scanResult.status !== 'completed' ? (
                     <p>
                       This scan is {scanResult.status}; findings are not
                       available.
                     </p>
                   ) : scanResult.findings.length === 0 ? (
-                    <p>No findings were reported by the configured Semgrep rules.</p>
+                    <p>No findings were reported by the configured scanners.</p>
                   ) : (
                     <ul className="scan-finding-list">
                       {scanResult.findings.map((finding, index) => (
@@ -675,11 +700,11 @@ export default function App() {
                     </ul>
                   )}
                   {scanResult.aiReviewStatus === 'not_configured' ? (
-                    <p>Gemini review is not configured. Static findings are shown.</p>
+                    <p>Gemini review is not configured. Scanner findings are shown.</p>
                   ) : null}
                   {scanResult.aiReviewStatus === 'failed' ? (
                     <p>
-                      Gemini review could not be completed. Static findings are
+                      Gemini review could not be completed. Scanner findings are
                       still available.
                     </p>
                   ) : null}
