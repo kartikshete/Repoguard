@@ -410,7 +410,8 @@ export default function App() {
   }
 
   async function handleLoadScanHistory(cursor = null) {
-    const loadingMore = cursor !== null;
+    const nextCursor = typeof cursor === 'string' && cursor.length > 0 ? cursor : null;
+    const loadingMore = nextCursor !== null;
 
     if (scanHistoryLoading || scanHistoryLoadingMore) {
       return;
@@ -426,8 +427,8 @@ export default function App() {
     try {
       const query = new URLSearchParams({ limit: '20' });
 
-      if (cursor) {
-        query.set('cursor', cursor);
+      if (nextCursor) {
+        query.set('cursor', nextCursor);
       }
 
       const response = await fetch(`/api/scans?${query.toString()}`, {

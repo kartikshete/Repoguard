@@ -57,7 +57,7 @@ export default function ScanHistory({
           <button
             className="auth-button"
             type="button"
-            onClick={onLoad}
+            onClick={() => onLoad?.()}
             disabled={!onLoad}
           >
             Load scan history
@@ -79,7 +79,7 @@ export default function ScanHistory({
         <button
           className="auth-button"
           type="button"
-          onClick={onLoad}
+          onClick={() => onLoad?.()}
           disabled={!onLoad || isLoading}
         >
           Try again
