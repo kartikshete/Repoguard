@@ -98,7 +98,8 @@ describe('GitHub OAuth routes', () => {
 
     expect(response.body).toEqual({ error: 'OAuth state validation failed.' });
     expect(response.headers['set-cookie'].some((cookie) =>
-      /Max-Age=0/i.test(cookie),
+      /^repoguard_oauth_state=;/i.test(cookie) &&
+      /(?:Max-Age=0|Expires=Thu, 01 Jan 1970 00:00:00 GMT)/i.test(cookie),
     )).toBe(true);
   });
 
@@ -114,7 +115,8 @@ describe('GitHub OAuth routes', () => {
       error: 'GitHub authorization was not completed.',
     });
     expect(response.headers['set-cookie'].some((cookie) =>
-      /Max-Age=0/i.test(cookie),
+      /^repoguard_oauth_state=;/i.test(cookie) &&
+      /(?:Max-Age=0|Expires=Thu, 01 Jan 1970 00:00:00 GMT)/i.test(cookie),
     )).toBe(true);
   });
 
@@ -169,7 +171,10 @@ describe('GitHub OAuth routes', () => {
       cookie.startsWith('repoguard_session='),
     );
 
-    expect(clearedSessionCookie).toMatch(/Max-Age=0/i);
+    expect(clearedSessionCookie).toMatch(/^repoguard_session=;/i);
+    expect(clearedSessionCookie).toMatch(
+      /(?:Max-Age=0|Expires=Thu, 01 Jan 1970 00:00:00 GMT)/i,
+    );
     expect(clearedSessionCookie).toMatch(/HttpOnly/i);
     expect(clearedSessionCookie).toMatch(/Path=\/api/i);
     expect(response.headers['cache-control']).toBe('no-store');
