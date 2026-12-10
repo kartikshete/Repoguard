@@ -210,6 +210,12 @@ export const scanSchema = new mongoose.Schema(
       enum: ['not_started', 'running', 'not_applicable', 'completed', 'failed'],
       default: 'not_started',
     },
+    eslintStatus: {
+      type: String,
+      required: true,
+      enum: ['not_started', 'running', 'not_applicable', 'completed', 'failed'],
+      default: 'not_started',
+    },
     findings: {
       type: [scanFindingSchema],
       default: [],
