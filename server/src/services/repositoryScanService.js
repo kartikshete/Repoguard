@@ -1,5 +1,6 @@
 import Scan from '../models/Scan.js';
 import { fetchPublicRepositorySnapshot } from './publicRepositorySnapshot.js';
+import { EslintRunnerError, runEslintScan } from './eslintRunner.js';
 import { reviewFindingsWithGemini } from './geminiReviewService.js';
 import { NpmAuditRunnerError, runNpmAudit } from './npmAuditRunner.js';
 import { runSemgrepScan } from './semgrepRunner.js';
@@ -265,6 +266,60 @@ function toNpmAuditScanFinding(finding) {
   };
 }
 
+function isSafeRelativePath(value) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > 1024 ||
+    value.startsWith('/') ||
+    value.includes('\\')
+  ) {
+    return false;
+  }
+
+  return value
+    .split('/')
+    .every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+}
+
+function isOptionalLineNumber(value) {
+  return value === null || (Number.isSafeInteger(value) && value >= 1);
+}
+
+function toEslintScanFinding(finding) {
+  if (
+    finding?.tool !== 'eslint' ||
+    typeof finding.ruleId !== 'string' ||
+    finding.ruleId.length === 0 ||
+    finding.ruleId.length > 200 ||
+    !SCAN_SEVERITIES.has(finding.severity) ||
+    typeof finding.title !== 'string' ||
+    finding.title.length === 0 ||
+    finding.title.length > 200 ||
+    typeof finding.message !== 'string' ||
+    finding.message.length === 0 ||
+    finding.message.length > 5000 ||
+    !isSafeRelativePath(finding.filePath) ||
+    !isOptionalLineNumber(finding.startLine) ||
+    !isOptionalLineNumber(finding.endLine) ||
+    finding.referenceUrl !== null
+  ) {
+    throw new RepositoryScanServiceError('ESLint returned an invalid finding.', 502);
+  }
+
+  return {
+    tool: 'eslint',
+    ruleId: finding.ruleId,
+    severity: finding.severity,
+    title: finding.title,
+    message: finding.message,
+    filePath: finding.filePath,
+    startLine: finding.startLine,
+    endLine: finding.endLine,
+    referenceUrl: null,
+  };
+}
+
 function toSafeScanError(error, scanId) {
   if (error instanceof RepositoryScanServiceError) {
     error.scanId = scanId;
@@ -274,6 +329,14 @@ function toSafeScanError(error, scanId) {
   if (error instanceof NpmAuditRunnerError && error.status === 503) {
     return new RepositoryScanServiceError(
       'npm audit scanner is unavailable.',
+      503,
+      scanId,
+    );
+  }
+
+  if (error instanceof EslintRunnerError && error.status === 503) {
+    return new RepositoryScanServiceError(
+      'ESLint scanner is unavailable.',
       503,
       scanId,
     );
@@ -348,33 +411,85 @@ export async function createRepositoryScan(input) {
       commitSha,
     });
     scan.npmAuditStatus = 'running';
+    scan.eslintStatus = 'running';
     await scan.save();
 
-    const [semgrepOutcome, npmAuditOutcome] = await Promise.allSettled([
-      Promise.resolve().then(() => runSemgrepScan(snapshot)),
-      Promise.resolve().then(() => runNpmAudit(snapshot)),
-    ]);
+    const [semgrepOutcome, npmAuditOutcome, eslintOutcome] =
+      await Promise.allSettled([
+        Promise.resolve().then(() => runSemgrepScan(snapshot)),
+        Promise.resolve().then(() => runNpmAudit(snapshot)),
+        Promise.resolve().then(() => runEslintScan(snapshot)),
+      ]);
+
+    let npmAuditResult = null;
+    let npmAuditError = null;
 
     if (npmAuditOutcome.status === 'rejected') {
       scan.npmAuditStatus = 'failed';
-      throw npmAuditOutcome.reason;
+      npmAuditError = npmAuditOutcome.reason;
+    } else {
+      npmAuditResult = npmAuditOutcome.value;
+
+      if (
+        !npmAuditResult ||
+        npmAuditResult.scanner !== 'npm-audit' ||
+        !['completed', 'not_applicable'].includes(npmAuditResult.status) ||
+        !Array.isArray(npmAuditResult.findings) ||
+        (npmAuditResult.status === 'not_applicable' &&
+          npmAuditResult.findings.length !== 0)
+      ) {
+        scan.npmAuditStatus = 'failed';
+        npmAuditError = new RepositoryScanServiceError(
+          'npm audit returned an invalid scan result.',
+          502,
+        );
+      } else {
+        scan.npmAuditStatus = npmAuditResult.status;
+      }
     }
 
-    const npmAuditResult = npmAuditOutcome.value;
+    let eslintResult = null;
+    let eslintError = null;
 
-    if (
-      !npmAuditResult ||
-      npmAuditResult.scanner !== 'npm-audit' ||
-      !['completed', 'not_applicable'].includes(npmAuditResult.status) ||
-      !Array.isArray(npmAuditResult.findings) ||
-      (npmAuditResult.status === 'not_applicable' &&
-        npmAuditResult.findings.length !== 0)
-    ) {
-      scan.npmAuditStatus = 'failed';
-      throw new RepositoryScanServiceError('npm audit returned an invalid scan result.', 502);
+    if (eslintOutcome.status === 'rejected') {
+      scan.eslintStatus = 'failed';
+      eslintError = eslintOutcome.reason;
+    } else {
+      eslintResult = eslintOutcome.value;
+
+      if (
+        !eslintResult ||
+        eslintResult.scanner !== 'eslint' ||
+        !['completed', 'not_applicable', 'incomplete'].includes(
+          eslintResult.status,
+        ) ||
+        !Array.isArray(eslintResult.findings) ||
+        (eslintResult.status === 'not_applicable' &&
+          eslintResult.findings.length !== 0)
+      ) {
+        scan.eslintStatus = 'failed';
+        eslintError = new RepositoryScanServiceError(
+          'ESLint returned an invalid scan result.',
+          502,
+        );
+      } else if (eslintResult.status === 'incomplete' || !eslintResult.complete) {
+        scan.eslintStatus = 'failed';
+        eslintError = new RepositoryScanServiceError(
+          'Scan could not analyze the complete repository snapshot.',
+          502,
+        );
+      } else {
+        scan.eslintStatus = eslintResult.status;
+      }
     }
 
-    scan.npmAuditStatus = npmAuditResult.status;
+    if (npmAuditError) {
+      throw npmAuditError;
+    }
+
+    if (eslintError) {
+      throw eslintError;
+    }
 
     if (semgrepOutcome.status === 'rejected') {
       throw semgrepOutcome.reason;
@@ -390,7 +505,9 @@ export async function createRepositoryScan(input) {
     }
 
     if (
-      semgrepResult.findings.length + npmAuditResult.findings.length >
+      semgrepResult.findings.length +
+        npmAuditResult.findings.length +
+        eslintResult.findings.length >
       MAX_FINDINGS_PER_SCAN
     ) {
       throw new RepositoryScanServiceError(
@@ -402,6 +519,7 @@ export async function createRepositoryScan(input) {
     scan.findings = [
       ...semgrepResult.findings.map(toScanFinding),
       ...npmAuditResult.findings.map(toNpmAuditScanFinding),
+      ...eslintResult.findings.map(toEslintScanFinding),
     ];
     await addAiReviews(scan);
     scan.status = 'completed';
@@ -413,6 +531,9 @@ export async function createRepositoryScan(input) {
     scan.aiReviews = [];
     if (scan.npmAuditStatus === 'running') {
       scan.npmAuditStatus = 'failed';
+    }
+    if (scan.eslintStatus === 'running') {
+      scan.eslintStatus = 'failed';
     }
     if (scan.aiReviewStatus === 'completed') {
       scan.aiReviewStatus = 'failed';

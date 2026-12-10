@@ -11,6 +11,7 @@ const scanCreateMock = jest.fn();
 const fetchSnapshotMock = jest.fn();
 const runSemgrepScanMock = jest.fn();
 const runNpmAuditMock = jest.fn();
+const runEslintScanMock = jest.fn();
 const reviewFindingsWithGeminiMock = jest.fn();
 const originalFetch = globalThis.fetch;
 const originalGeminiApiKey = process.env.GEMINI_API_KEY;
@@ -19,6 +20,14 @@ class MockNpmAuditRunnerError extends Error {
   constructor(message, status = 502) {
     super(message);
     this.name = 'NpmAuditRunnerError';
+    this.status = status;
+  }
+}
+
+class MockEslintRunnerError extends Error {
+  constructor(message, status = 502) {
+    super(message);
+    this.name = 'EslintRunnerError';
     this.status = status;
   }
 }
@@ -35,6 +44,10 @@ jest.unstable_mockModule('./semgrepRunner.js', () => ({
 jest.unstable_mockModule('./npmAuditRunner.js', () => ({
   NpmAuditRunnerError: MockNpmAuditRunnerError,
   runNpmAudit: runNpmAuditMock,
+}));
+jest.unstable_mockModule('./eslintRunner.js', () => ({
+  EslintRunnerError: MockEslintRunnerError,
+  runEslintScan: runEslintScanMock,
 }));
 jest.unstable_mockModule('./geminiReviewService.js', () => ({
   reviewFindingsWithGemini: reviewFindingsWithGeminiMock,
@@ -83,8 +96,10 @@ function configureScanDocument() {
     status: 'queued',
     aiReviewStatus: 'not_started',
     npmAuditStatus: 'not_started',
+    eslintStatus: 'not_started',
     statusHistory: [],
     npmAuditStatusHistory: [],
+    eslintStatusHistory: [],
     findings: [],
     aiReviews: [],
     completedAt: null,
@@ -93,6 +108,7 @@ function configureScanDocument() {
         scan.statusHistory.push(scan.status);
       }
       scan.npmAuditStatusHistory.push(scan.npmAuditStatus);
+      scan.eslintStatusHistory.push(scan.eslintStatus);
     }),
   };
 
@@ -105,11 +121,19 @@ beforeEach(() => {
   fetchSnapshotMock.mockReset();
   runSemgrepScanMock.mockReset();
   runNpmAuditMock.mockReset();
+  runEslintScanMock.mockReset();
   reviewFindingsWithGeminiMock.mockReset();
   runNpmAuditMock.mockResolvedValue({
     scanner: 'npm-audit',
     status: 'not_applicable',
     reason: 'root_lockfile_missing',
+    findings: [],
+  });
+  runEslintScanMock.mockResolvedValue({
+    scanner: 'eslint',
+    status: 'not_applicable',
+    complete: true,
+    filesScanned: 0,
     findings: [],
   });
   delete process.env.GEMINI_API_KEY;
@@ -209,6 +233,12 @@ describe('repository scan service', () => {
       'running',
       'not_applicable',
     ]);
+    expect(scan.eslintStatus).toBe('not_applicable');
+    expect(scan.eslintStatusHistory).toEqual([
+      'not_started',
+      'running',
+      'not_applicable',
+    ]);
     expect(scan.aiReviews).toEqual([]);
     expect(scan.completedAt).toBeInstanceOf(Date);
     expect(scan.findings).toEqual([
@@ -259,6 +289,9 @@ describe('repository scan service', () => {
       await fetchSnapshotMock.mock.results[0].value,
     );
     expect(runNpmAuditMock).toHaveBeenCalledWith(
+      await fetchSnapshotMock.mock.results[0].value,
+    );
+    expect(runEslintScanMock).toHaveBeenCalledWith(
       await fetchSnapshotMock.mock.results[0].value,
     );
     expect(reviewFindingsWithGeminiMock).not.toHaveBeenCalled();
@@ -391,6 +424,105 @@ describe('repository scan service', () => {
     });
     expect(scan.status).toBe('failed');
     expect(scan.npmAuditStatus).toBe('completed');
+    expect(scan.eslintStatus).toBe('not_applicable');
+  });
+
+  it('merges normalized ESLint findings with Semgrep and npm audit findings', async () => {
+    const scan = configureScanDocument();
+    configureSuccessfulAnalysis([createSemgrepFinding(0)]);
+    runEslintScanMock.mockResolvedValue({
+      scanner: 'eslint',
+      status: 'completed',
+      complete: true,
+      filesScanned: 1,
+      findings: [
+        {
+          tool: 'eslint',
+          ruleId: 'no-eval',
+          severity: 'high',
+          title: 'No Eval',
+          message: 'eval can be harmful.',
+          filePath: 'src/index.js',
+          startLine: 4,
+          endLine: 4,
+          referenceUrl: null,
+        },
+      ],
+    });
+
+    await createRepositoryScan(requestInput);
+
+    expect(scan.status).toBe('completed');
+    expect(scan.eslintStatus).toBe('completed');
+    expect(scan.eslintStatusHistory).toEqual([
+      'not_started',
+      'running',
+      'completed',
+    ]);
+    expect(scan.findings).toHaveLength(2);
+    expect(scan.findings[1]).toEqual({
+      tool: 'eslint',
+      ruleId: 'no-eval',
+      severity: 'high',
+      title: 'No Eval',
+      message: 'eval can be harmful.',
+      filePath: 'src/index.js',
+      startLine: 4,
+      endLine: 4,
+      referenceUrl: null,
+    });
+  });
+
+  it('fails the scan safely when ESLint is unavailable', async () => {
+    const scan = configureScanDocument();
+    configureSuccessfulAnalysis([createSemgrepFinding(0)]);
+    runEslintScanMock.mockRejectedValue(
+      new MockEslintRunnerError('Internal Docker error details.', 503),
+    );
+
+    await expect(createRepositoryScan(requestInput)).rejects.toMatchObject({
+      name: 'RepositoryScanServiceError',
+      status: 503,
+      scanId: 'scan-123',
+      message: 'ESLint scanner is unavailable.',
+    });
+    expect(scan.statusHistory).toEqual(['running', 'failed']);
+    expect(scan.status).toBe('failed');
+    expect(scan.eslintStatus).toBe('failed');
+    expect(scan.eslintStatusHistory).toEqual(['not_started', 'running', 'failed']);
+    expect(scan.findings).toEqual([]);
+  });
+
+  it('rejects invalid ESLint finding paths', async () => {
+    const scan = configureScanDocument();
+    configureSuccessfulAnalysis([]);
+    runEslintScanMock.mockResolvedValue({
+      scanner: 'eslint',
+      status: 'completed',
+      complete: true,
+      filesScanned: 1,
+      findings: [
+        {
+          tool: 'eslint',
+          ruleId: 'no-eval',
+          severity: 'high',
+          title: 'No Eval',
+          message: 'eval can be harmful.',
+          filePath: '../outside.js',
+          startLine: 1,
+          endLine: 1,
+          referenceUrl: null,
+        },
+      ],
+    });
+
+    await expect(createRepositoryScan(requestInput)).rejects.toMatchObject({
+      name: 'RepositoryScanServiceError',
+      status: 502,
+      message: 'ESLint returned an invalid finding.',
+    });
+    expect(scan.status).toBe('failed');
+    expect(scan.findings).toEqual([]);
   });
 
   it('rejects invalid npm audit references and enforces the combined finding limit', async () => {
