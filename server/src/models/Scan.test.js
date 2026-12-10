@@ -199,12 +199,12 @@ describe('Scan model', () => {
     );
   });
 
-  it('rejects undeclared source-code fields', () => {
+  it('rejects undeclared source-code fields', async () => {
     expect(() => createValidScan({ sourceCode: 'sensitive source' })).toThrow();
-    expect(() =>
-      createValidScan({
-        findings: [createValidFinding({ codeSnippet: 'secret' })],
-      }),
-    ).toThrow();
+
+    const scanWithFindingSnippet = createValidScan({
+      findings: [createValidFinding({ codeSnippet: 'secret' })],
+    });
+    await expect(scanWithFindingSnippet.validate()).rejects.toThrow();
   });
 });
